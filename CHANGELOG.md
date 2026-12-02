@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.0 (Android 1.1.0)
+
+- Add Brazilian and European Portuguese practice, including tutor replies, English translation, and speech. French exam settings are preserved.
+- Use a charcoal background for the app and startup screens.
+
 ## 0.1.5 (Android 1.0.5)
 
 - Show English-to-French translations before playback and continue the tutor turn if the device voice fails.

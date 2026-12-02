@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useMetrics, type Comp } from "./metrics";
 import type { Settings } from "./settings";
 import { WHISPER_MODEL } from "./speech/engine";
+import { PRACTICE_LANGUAGES } from "./tutor/languages";
 
 function Spark({ data, max, color }: { data: number[]; max: number; color: string }) {
   const W = 300, H = 56, step = W / (data.length - 1);
@@ -29,7 +30,7 @@ function describe(s: Settings): Record<Comp, { title: string; model: string; whe
       ? { title: "Brain (LLM)", model: pk.model, where: `On-device · ${gpu ? "WebGPU" : "unavailable"}`, memMB: estLLMmb(pk.model) }
       : { title: "Brain (LLM)", model: pk.model || "(none set)", where: `Remote · ${pk.baseUrl.replace(/^https?:\/\//, "").split("/")[0]}`, memMB: null, note: "Runs off this device" },
     tts: s.tts === "builtin"
-      ? { title: "Voice (TTS)", model: "Xenova/mms-tts-fra", where: "On-device · WASM/CPU", memMB: 150 }
+      ? { title: "Voice (TTS)", model: PRACTICE_LANGUAGES[s.lang].mms, where: "On-device · WASM/CPU", memMB: 150 }
       : { title: "Voice (TTS)", model: s.voiceURI || `OS voice (${s.lang})`, where: "OS speech engine", memMB: null },
   };
 }

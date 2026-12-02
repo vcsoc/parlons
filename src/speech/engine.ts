@@ -2,6 +2,7 @@ import { Capacitor } from "@capacitor/core";
 import { SpeechRecognition } from "@capacitor-community/speech-recognition";
 import { TextToSpeech } from "@capacitor-community/text-to-speech";
 import { metrics } from "../metrics";
+import { PRACTICE_LANGUAGES, sameLanguage, type PracticeLocale, type SpeechLanguage } from "../tutor/languages";
 // Unified speech API: STT + TTS, each either on-device (worker) or OS/browser native.
 export type SttMode = "builtin" | "native";
 export type TtsMode = "builtin" | "native";
@@ -66,11 +67,19 @@ const call = (msg: any, prog: Prog | undefined, title: string, signal?: AbortSig
 export class Recorder {
   private ctx = new AudioContext();
   private stream?: MediaStream; private rec?: MediaRecorder; private chunks: Blob[] = [];
+  private cancelled = false;
   async start() {
     this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    if (this.cancelled) { this.stream.getTracks().forEach((track) => track.stop()); return; }
     this.chunks = []; this.rec = new MediaRecorder(this.stream);
     this.rec.ondataavailable = (e) => this.chunks.push(e.data);
     this.rec.start();
+  }
+  cancel() {
+    this.cancelled = true;
+    if (this.rec?.state === "recording") this.rec.stop();
+    this.stream?.getTracks().forEach((track) => track.stop());
+    void this.ctx.close().catch(() => {});
   }
   /** Returns mono 16 kHz Float32 PCM, as Whisper expects. */
   stop(): Promise<Float32Array> {
@@ -91,13 +100,13 @@ export class Recorder {
   }
 }
 
-export async function transcribe(pcm: Float32Array, model: string, lang: "fr" | "en", prog?: Prog, signal?: AbortSignal): Promise<string> {
+export async function transcribe(pcm: Float32Array, model: string, lang: SpeechLanguage, prog?: Prog, signal?: AbortSignal): Promise<string> {
   metrics.begin("stt"); const t0 = performance.now();
   try { return (await call({ type: "stt", audio: pcm, model: model || WHISPER_MODEL, lang }, prog, "Preparing Whisper speech model", signal)).text; }
   finally { const dt = (performance.now() - t0) / 1000; metrics.end("stt", { rate: pcm.length / 16000 / dt, unit: "× realtime", latencyMs: dt * 1000 }); }
 }
 
-// ---------- native speech recognition (Web Speech API; fr-CA) ----------
+// ---------- native speech recognition ----------
 export function nativeListen(lang: string): { result: Promise<string>; stop: () => void } {
   if (Capacitor.isNativePlatform()) { // iOS/Android: OS recognizer through the Capacitor plugin (WebViews have no Web Speech API)
     let last = "", stopped = false, started = false;
@@ -141,6 +150,15 @@ export function nativeListen(lang: string): { result: Promise<string>; stop: () 
 let audioCtx: AudioContext | undefined;
 let current: AudioBufferSourceNode | undefined;
 
+// WebView may require a user gesture before allowing playback after async tutor work.
+export function preparePlayback(mode: TtsMode) {
+  if (mode !== "builtin") return;
+  try {
+    audioCtx ??= new AudioContext();
+    void audioCtx.resume().catch(() => {});
+  } catch { /* speak will surface an actionable playback error */ }
+}
+
 let cancelNativeSpeech: (() => void) | undefined;
 
 export function stopSpeaking() {
@@ -152,7 +170,7 @@ export function stopSpeaking() {
   else globalThis.speechSynthesis?.cancel();
 }
 
-async function speakOnDevice(text: string, opts: { lang: string; rate: number; voiceURI?: string }, onProgress?: (frac: number) => void, signal?: AbortSignal) {
+async function speakOnDevice(text: string, opts: { lang: PracticeLocale; rate: number; voiceURI?: string }, onProgress?: (frac: number) => void, signal?: AbortSignal) {
   cancelNativeSpeech?.();
   let cancel!: () => void;
   const stopped = new Promise<void>((resolve) => { cancel = resolve; });
@@ -166,15 +184,19 @@ async function speakOnDevice(text: string, opts: { lang: string; rate: number; v
     const playback = async () => {
       const { voices } = await TextToSpeech.getSupportedVoices();
       if (cancelNativeSpeech !== cancel) return;
-      const french = isFrenchVoice;
+      const matching = (v: VoiceOption) => sameLanguage(v.lang, opts.lang);
       const choices = [
-        voices.findIndex((v) => french(v) && v.voiceURI === opts.voiceURI),
+        voices.findIndex((v) => matching(v) && v.voiceURI === opts.voiceURI),
         voices.findIndex((v) => v.lang.toLowerCase() === opts.lang.toLowerCase() && v.localService),
         voices.findIndex((v) => v.lang.toLowerCase() === opts.lang.toLowerCase()),
-        voices.findIndex((v) => french(v) && v.localService),
-        voices.findIndex(french),
+        voices.findIndex((v) => matching(v) && v.localService),
+        voices.findIndex(matching),
       ];
       const voice = choices.find((index) => index >= 0);
+      if (voice === undefined && !(await TextToSpeech.isLanguageSupported({ lang: opts.lang })).supported) {
+        throw new Error(`No device voice is available for ${PRACTICE_LANGUAGES[opts.lang].label}. Choose the built-in voice in Settings or install a system voice.`);
+      }
+      if (cancelNativeSpeech !== cancel) return;
       const t0 = performance.now(), duration = (text.length / (14 * opts.rate)) * 1000;
       if (onProgress) timer = window.setInterval(() => onProgress(Math.min(0.99, (performance.now() - t0) / duration)), 80);
       started = true;
@@ -200,17 +222,21 @@ async function speakOnDevice(text: string, opts: { lang: string; rate: number; v
 /** onProgress(frac 0..1, charIndex?) fires while speaking. Exact char index when the voice reports word
  *  boundaries; otherwise an estimate from elapsed time. */
 export async function speak(
-  text: string, mode: TtsMode, opts: { lang: string; rate: number; voiceURI?: string },
+  text: string, mode: TtsMode, opts: { lang: PracticeLocale; rate: number; voiceURI?: string },
   prog?: Prog, onProgress?: (frac: number, charIndex?: number) => void, signal?: AbortSignal,
 ) {
   signal?.throwIfAborted();
   if (!text.trim()) return;
   if (mode === "builtin") {
     metrics.begin("tts"); const t0 = performance.now(); let r: any;
-    try { r = await call({ type: "tts", text }, prog, "Preparing French voice model", signal); }
+    const language = PRACTICE_LANGUAGES[opts.lang];
+    try { r = await call({ type: "tts", text, model: language.mms }, prog, `Preparing ${language.name} voice model`, signal); }
     finally { const dt = (performance.now() - t0) / 1000; metrics.end("tts", r ? { rate: r.audio.length / r.rate / dt, unit: "× realtime", latencyMs: dt * 1000 } : undefined); }
     signal?.throwIfAborted();
     audioCtx ??= new AudioContext();
+    if (audioCtx.state !== "running") {
+      throw new Error("Audio playback is blocked. Tap the speaker button to play the reply.");
+    }
     const buf = audioCtx.createBuffer(1, r.audio.length, r.rate);
     buf.copyToChannel(r.audio, 0);
     const src = audioCtx.createBufferSource(); src.buffer = buf; src.playbackRate.value = opts.rate;
@@ -225,13 +251,13 @@ export async function speak(
     await speakOnDevice(text, opts, onProgress, signal);
   } else {
     const synth = globalThis.speechSynthesis;
-    if (!synth) throw new Error("Device voices are unavailable here. Select Built-in MMS French in Settings.");
+    if (!synth) throw new Error("Device voices are unavailable here. Select the built-in voice in Settings.");
     await new Promise<void>((done) => {
       const u = new SpeechSynthesisUtterance(text);
       u.lang = opts.lang; u.rate = opts.rate;
-      const voices = synth.getVoices();
+      const voices = synth.getVoices().filter((v) => sameLanguage(v.lang, opts.lang));
       const v = voices.find((v) => v.voiceURI === opts.voiceURI) ??
-        voices.find((v) => v.lang === opts.lang) ?? voices.find(isFrenchVoice);
+        voices.find((v) => v.lang.toLowerCase() === opts.lang.toLowerCase()) ?? voices[0];
       if (v) u.voice = v;
       let gotBoundary = false, timer = 0;
       const t0 = performance.now(), est = (text.length / (14 * opts.rate)) * 1000; // ~14 chars/s fallback
@@ -248,11 +274,9 @@ export async function speak(
 }
 
 export type VoiceOption = Pick<SpeechSynthesisVoice, "voiceURI" | "lang" | "name">;
-const isFrenchVoice = (v: VoiceOption) => /^fr(?:-|$)/i.test(v.lang);
-
-export async function frenchVoices(): Promise<VoiceOption[]> {
+export async function practiceVoices(locale: PracticeLocale): Promise<VoiceOption[]> {
   const voices = Capacitor.isNativePlatform()
     ? (await TextToSpeech.getSupportedVoices()).voices
     : globalThis.speechSynthesis?.getVoices() ?? [];
-  return voices.filter(isFrenchVoice);
+  return voices.filter((v) => sameLanguage(v.lang, locale));
 }
