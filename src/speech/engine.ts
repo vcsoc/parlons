@@ -72,17 +72,29 @@ export async function transcribe(pcm: Float32Array, model: string, lang: "fr" | 
 // ---------- native speech recognition (Web Speech API; fr-CA) ----------
 export function nativeListen(lang: string): { result: Promise<string>; stop: () => void } {
   if (Capacitor.isNativePlatform()) { // iOS/Android: OS recognizer through the Capacitor plugin (WebViews have no Web Speech API)
-    let last = "", handle: { remove: () => Promise<void> } | undefined, resolve!: (v: string) => void, reject!: (e: Error) => void;
+    let last = "", stopped = false, started = false;
+    let handle: { remove: () => Promise<void> } | undefined;
+    let resolve!: (v: string) => void, reject!: (e: Error) => void;
     const result = new Promise<string>((res, rej) => { resolve = res; reject = rej; });
+    const cleanup = () => { void handle?.remove().catch(() => {}); handle = undefined; };
     (async () => {
       const perm = await SpeechRecognition.requestPermissions();
+      if (stopped) return;
       if (perm.speechRecognition !== "granted") throw new Error("Speech recognition permission denied — enable it in system Settings.");
       handle = await SpeechRecognition.addListener("partialResults", (d: { matches?: string[] }) => { last = d.matches?.[0] ?? last; });
+      if (stopped) { cleanup(); return; }
+      started = true;
       await SpeechRecognition.start({ language: lang, maxResults: 1, partialResults: true, popup: false });
-    })().catch((e) => reject(new Error(e?.message ?? String(e))));
+    })().catch((e) => { cleanup(); reject(new Error(e?.message ?? String(e))); });
     return {
       result,
-      stop: () => { void SpeechRecognition.stop().catch(() => {}); setTimeout(() => { void handle?.remove(); resolve(last); }, 500); },
+      stop: () => {
+        if (stopped) return;
+        stopped = true;
+        if (!started) { resolve(last); return; }
+        void SpeechRecognition.stop().catch(() => {});
+        setTimeout(() => { cleanup(); resolve(last); }, 500);
+      },
     };
   }
   const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;

@@ -142,8 +142,15 @@ export function App() {
     const lang = translate ? "en-US" : s.lang;
     try {
       setBusy("listening"); setStatus("Listening… tap to send");
-      if (s.stt === "native") native.current = nativeListen(lang);
-      else { rec.current = new Recorder(); await rec.current.start(); }
+      if (s.stt === "native") {
+        const session = native.current = nativeListen(lang);
+        void session.result.catch((e: Error) => {
+          if (native.current !== session) return;
+          native.current = null;
+          setBusy("idle");
+          setStatus(`Mic error: ${e.message}`);
+        });
+      } else { rec.current = new Recorder(); await rec.current.start(); }
     } catch (e: any) { setBusy("idle"); setStatus(`Mic error: ${e.message}`); }
   }
 
@@ -151,7 +158,12 @@ export function App() {
     try {
       setStatus("Transcribing…"); setBusy("thinking");
       let said = "";
-      if (s.stt === "native") { native.current!.stop(); said = await native.current!.result; }
+      if (s.stt === "native") {
+        const session = native.current;
+        native.current = null;
+        session?.stop();
+        said = await session?.result ?? "";
+      }
       else said = await transcribe(await rec.current!.stop(), "", translating.current ? "en" : "fr", setStatus);
       if (!said) { setBusy("idle"); setStatus("Didn't catch that — try again"); return; }
       if (translating.current) {
@@ -166,7 +178,11 @@ export function App() {
   }
 
   function interrupt() { abort.current?.abort(); stopSpeaking(); setBusy("idle"); setStatus("Stopped"); }
-  function reset() { interrupt(); setTurns([]); history.current = []; }
+  function reset() {
+    native.current?.stop();
+    native.current = null;
+    interrupt(); setTurns([]); history.current = [];
+  }
   async function opener() {
     if (turns.length) return;
     await respond("Bonjour! Commençons.", undefined, true);
