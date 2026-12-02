@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3 (Android 1.0.3)
+
+- Fall back to WASM for built-in Whisper when the Android WebView exposes WebGPU but cannot initialize it.
+
 ## 0.1.2 (Android 1.0.2)
 
 - Show microphone permission errors immediately and return the Speak button to its ready state.

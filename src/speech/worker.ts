@@ -6,17 +6,27 @@ env.useBrowserCache = true;  // Cache API: model files persist across reloads
 env.useWasmCache = true;
 
 let asr: any = null, tts: any = null;
-const device = "gpu" in navigator ? "webgpu" : "wasm";
 const post = (m: any, t?: Transferable[]) => (self as any).postMessage(m, t ?? []);
 
 self.onmessage = async (e: MessageEvent) => {
   const { id, type, audio, text, model, lang } = e.data;
   try {
     if (type === "stt") {
-      asr ??= await pipeline("automatic-speech-recognition", model || "onnx-community/whisper-base", {
-        device: device as any, dtype: device === "webgpu" ? { encoder_model: "fp32", decoder_model_merged: "q4" } : "q8",
-        progress_callback: (p: any) => post({ id, type: "progress", p }),
-      } as any);
+      if (!asr) {
+        const modelId = model || "onnx-community/whisper-base";
+        const progress_callback = (p: any) => post({ id, type: "progress", p });
+        // Android WebViews can expose navigator.gpu without a usable adapter.
+        try {
+          if (await navigator.gpu?.requestAdapter()) {
+            asr = await pipeline("automatic-speech-recognition", modelId, {
+              device: "webgpu", dtype: { encoder_model: "fp32", decoder_model_merged: "q4" }, progress_callback,
+            });
+          }
+        } catch (error) {
+          console.warn("Whisper WebGPU initialization failed; trying WASM", error);
+        }
+        asr ??= await pipeline("automatic-speech-recognition", modelId, { device: "wasm", dtype: "q8", progress_callback });
+      }
       const out: any = await asr(audio, { language: lang === "en" ? "english" : "french", task: "transcribe" });
       post({ id, type: "done", text: (out.text as string).trim() });
     } else if (type === "tts") {
