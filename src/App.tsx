@@ -129,10 +129,17 @@ export function App() {
         else setStatus("Your turn");
       }
     } catch (e: any) {
-      if (loopStopped) setStatus("Your turn"); else setStatus(`Error: ${e.message}`);
+      if (!full) {
+        setTurns((turns) => turns.filter((turn) => turn.id !== aId && !(hidden && turn.hidden)));
+        if (history.current.at(-1)?.content === userText) history.current.pop();
+      }
+      if (loopStopped) setStatus("Your turn");
+      else if (!signal.aborted) setStatus(`Error: ${e.message}`);
     } finally {
-      setBusy("idle");
-            if (s.autoListen && (!abort.current?.signal.aborted || loopStopped)) void startListening();
+      if (abort.current?.signal === signal) {
+        setBusy("idle");
+        if (s.autoListen && (full || loopStopped) && (!signal.aborted || loopStopped)) void startListening();
+      }
     }
   }
 
@@ -155,6 +162,7 @@ export function App() {
   }
 
   async function stopListening() {
+    const task = abort.current = new AbortController();
     try {
       setStatus("Transcribing…"); setBusy("thinking");
       let said = "";
@@ -164,7 +172,8 @@ export function App() {
         session?.stop();
         said = await session?.result ?? "";
       }
-      else said = await transcribe(await rec.current!.stop(), "", translating.current ? "en" : "fr", setStatus);
+      else said = await transcribe(await rec.current!.stop(), "", translating.current ? "en" : "fr", setStatus, task.signal);
+      if (task.signal.aborted) return;
       if (!said) { setBusy("idle"); setStatus("Didn't catch that — try again"); return; }
       if (translating.current) {
         setStatus("Translating…");
@@ -174,7 +183,7 @@ export function App() {
         await say(fr);
         await respond(fr, said);
       } else await respond(said);
-    } catch (e: any) { setBusy("idle"); setStatus(`Error: ${e.message}`); }
+    } catch (e: any) { if (!task.signal.aborted) { setBusy("idle"); setStatus(`Error: ${e.message}`); } }
   }
 
   function interrupt() { abort.current?.abort(); stopSpeaking(); setBusy("idle"); setStatus("Stopped"); }
@@ -184,7 +193,7 @@ export function App() {
     interrupt(); setTurns([]); history.current = [];
   }
   async function opener() {
-    if (turns.length) return;
+    if (turns.length || busy !== "idle") return;
     await respond("Bonjour! Commençons.", undefined, true);
   }
 
@@ -199,8 +208,8 @@ export function App() {
         <span className="tag">{s.exam} · {s.level} · {scenario.title}</span>
         <span className="sp" />
         <button onClick={reset}>New</button>
-        <button onClick={togglePanel} title="Engine & resources">📊</button>
-        <button onClick={() => setShowSettings(true)}>⚙︎</button>
+        <button onClick={togglePanel} aria-expanded={panel} aria-label="Engine and resources" title="Engine & resources">📊</button>
+        <button onClick={() => setShowSettings(true)} aria-label="Settings">⚙︎</button>
       </header>
 
       <main>
@@ -265,7 +274,7 @@ export function App() {
 
       <footer>
         <ProgressCard act={act} busy={busy} />
-        <div className="status">{act.label}</div>
+        <div className={`status${/^(Error|Mic error|Voice error):/.test(act.label) ? " problem" : ""}`} role={busy === "idle" ? "status" : undefined}>{act.label}</div>
         <form onSubmit={(e) => { e.preventDefault(); if (text.trim() && busy === "idle") { respond(text.trim()); setText(""); } }}>
           <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Type in French…" />
         </form>

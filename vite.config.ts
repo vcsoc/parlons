@@ -7,12 +7,13 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: "autoUpdate",
+      injectRegister: false,
       manifest: {
         name: "Parlons — French tutor", short_name: "Parlons",
         theme_color: "#1d4ed8", background_color: "#0f172a", display: "standalone",
         icons: [{ src: "icon.svg", sizes: "any", type: "image/svg+xml" }],
       },
-      workbox: { globIgnores: ["**/*.wasm", "**/lib-*.js", "**/worker-*.js"], runtimeCaching: [{ urlPattern: /\/assets\/(lib|worker)-.*\.js$|\.wasm$/, handler: "CacheFirst", options: { cacheName: "engine" } }, { urlPattern: /^https:\/\/cdn\.jsdelivr\.net\//, handler: "CacheFirst", options: { cacheName: "engine-cdn" } }] },
+      workbox: { globIgnores: ["**/*.wasm", "**/lib-*.js", "**/worker-*.js", "**/llm-worker-*.js"], runtimeCaching: [{ urlPattern: /\/assets\/(lib|worker|llm-worker)-.*\.js$|\.wasm$/, handler: "CacheFirst", options: { cacheName: "engine" } }, { urlPattern: /^https:\/\/cdn\.jsdelivr\.net\//, handler: "CacheFirst", options: { cacheName: "engine-cdn" } }] },
     }),
   ],
   worker: { format: "es" },

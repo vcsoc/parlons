@@ -1,6 +1,7 @@
+import { Capacitor } from "@capacitor/core";
 import { useEffect, useState } from "react";
 import { clearModels, requestPersistence, storageInfo } from "./storage";
-import { BUILTIN_MODELS } from "./providers/builtin";
+import { BUILTIN_MODELS, SMALL_MODEL } from "./providers/builtin";
 import { PRESETS, makeProvider } from "./providers";
 import type { Settings } from "./settings";
 import { frenchVoices, type VoiceOption } from "./speech/engine";
@@ -19,6 +20,7 @@ export function SettingsPanel({ s, patch, onClose }: { s: Settings; patch: P; on
     return () => { active = false; synth?.removeEventListener("voiceschanged", load); };
   }, []);
   const [test, setTest] = useState("");
+  const [testing, setTesting] = useState(false);
   const [store, setStore] = useState<{ usedMB: number; quotaMB: number; persisted: boolean } | null>(null);
   const refresh = () => storageInfo().then(setStore);
   useEffect(() => { requestPersistence().then(refresh); }, []);
@@ -27,12 +29,15 @@ export function SettingsPanel({ s, patch, onClose }: { s: Settings; patch: P; on
 
   function choosePreset(id: string) {
     const p = PRESETS[id];
-    patch({ preset: id, provider: { kind: p.kind!, baseUrl: p.baseUrl ?? "", apiKey: id === s.preset ? pc.apiKey : "", model: p.model ?? "" } });
+    patch({ preset: id, provider: { kind: p.kind!, baseUrl: p.baseUrl ?? "", apiKey: id === s.preset ? pc.apiKey : "", model: id === "builtin" && Capacitor.getPlatform() === "android" ? SMALL_MODEL : p.model ?? "" } });
   }
   async function testConn() {
+    if (testing) return;
+    setTesting(true);
     setTest("Testing…");
-    try { const r = await makeProvider(pc, (l, pct) => setTest(pct === undefined ? l : `${l} ${Math.round(pct)}%`)).chat([{ role: "user", content: "Dis bonjour en cinq mots." }], () => {}); setTest(`✅ ${r.slice(0, 80)}`); }
+    try { const r = await makeProvider(pc, (l, pct, detail) => setTest([l, pct !== undefined ? `${Math.round(pct)}%` : undefined, detail].filter(Boolean).join(" · "))).chat([{ role: "user", content: "Dis bonjour en cinq mots." }], () => {}); setTest(`✅ ${r.slice(0, 80)}`); }
     catch (e: any) { setTest(`❌ ${e.message}`); }
+    finally { setTesting(false); }
   }
 
   return (
@@ -57,7 +62,8 @@ export function SettingsPanel({ s, patch, onClose }: { s: Settings; patch: P; on
           <label>API key <input type="password" value={pc.apiKey} onChange={(e) => setProv({ apiKey: e.target.value })} placeholder="not needed for local" /></label>
           <label>Model <input value={pc.model} onChange={(e) => setProv({ model: e.target.value })} /></label>
         </>)}
-        <button onClick={testConn}>Test connection</button> <span className="note">{test}</span>
+        <button onClick={testConn} disabled={testing}>Test connection</button> <span className="note" role="status">{test}</span>
+        {pc.kind === "builtin" && <p className="note">The built-in tutor requires compatible WebGPU and a large first download. A connected provider does not download a tutor model to this device.</p>}
 
         <h4>Hearing (speech → text)</h4>
         <label>Engine <select value={s.stt} onChange={(e) => patch({ stt: e.target.value as any })}><option value="builtin">Built-in Whisper (offline)</option><option value="native">Device / browser recognition</option></select></label>

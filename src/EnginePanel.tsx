@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useMetrics, type Comp } from "./metrics";
 import type { Settings } from "./settings";
+import { WHISPER_MODEL } from "./speech/engine";
 
 function Spark({ data, max, color }: { data: number[]; max: number; color: string }) {
   const W = 300, H = 56, step = W / (data.length - 1);
@@ -22,7 +23,7 @@ function describe(s: Settings): Record<Comp, { title: string; model: string; whe
   const pk = s.provider;
   return {
     stt: s.stt === "builtin"
-      ? { title: "Hearing (STT)", model: "onnx-community/whisper-base", where: `On-device · ${gpu ? "WebGPU" : "WASM/CPU"}`, memMB: 300 }
+      ? { title: "Hearing (STT)", model: WHISPER_MODEL, where: `On-device · ${gpu ? "WebGPU" : "WASM/CPU"}`, memMB: 300 }
       : { title: "Hearing (STT)", model: "Browser SpeechRecognition", where: "Browser/OS (may use cloud)", memMB: null },
     llm: pk.kind === "builtin"
       ? { title: "Brain (LLM)", model: pk.model, where: `On-device · ${gpu ? "WebGPU" : "unavailable"}`, memMB: estLLMmb(pk.model) }

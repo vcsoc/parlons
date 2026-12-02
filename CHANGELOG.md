@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.4 (Android 1.0.4)
+
+- Keep the engine panel and its Close button clear of phone system bars.
+- Recover from startup errors and Android WebView renderer exits without a blank screen.
+- Check WebGPU before downloading the tutor, run it off the UI thread, and make stalled downloads cancellable with clearer progress.
+- Use smaller built-in models by default on Android (existing tutor selections are retained).
+
 ## 0.1.3 (Android 1.0.3)
 
 - Fall back to WASM for built-in Whisper when the Android WebView exposes WebGPU but cannot initialize it.

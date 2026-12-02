@@ -10,11 +10,12 @@ const post = (m: any, t?: Transferable[]) => (self as any).postMessage(m, t ?? [
 
 self.onmessage = async (e: MessageEvent) => {
   const { id, type, audio, text, model, lang } = e.data;
+  const report = (p: any) => post({ id, type: "progress", phase: type, p });
   try {
     if (type === "stt") {
       if (!asr) {
         const modelId = model || "onnx-community/whisper-base";
-        const progress_callback = (p: any) => post({ id, type: "progress", p });
+        const progress_callback = report;
         // Android WebViews can expose navigator.gpu without a usable adapter.
         try {
           if (await navigator.gpu?.requestAdapter()) {
@@ -27,12 +28,14 @@ self.onmessage = async (e: MessageEvent) => {
         }
         asr ??= await pipeline("automatic-speech-recognition", modelId, { device: "wasm", dtype: "q8", progress_callback });
       }
+      report({ status: "ready" });
       const out: any = await asr(audio, { language: lang === "en" ? "english" : "french", task: "transcribe" });
       post({ id, type: "done", text: (out.text as string).trim() });
     } else if (type === "tts") {
       tts ??= await pipeline("text-to-speech", "Xenova/mms-tts-fra", {
-        progress_callback: (p: any) => post({ id, type: "progress", p }),
+        progress_callback: report,
       } as any);
+      report({ status: "ready" });
       const out: any = await tts(text);
       post({ id, type: "done", audio: out.audio, rate: out.sampling_rate }, [out.audio.buffer]);
     }

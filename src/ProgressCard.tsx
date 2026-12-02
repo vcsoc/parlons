@@ -7,7 +7,7 @@ export function ProgressCard({ act, busy }: { act: Activity; busy: string }) {
   const determinate = act.pct !== undefined;
   if (busy === "idle" && !determinate) return null;
   const l = act.label.toLowerCase();
-  const icon = determinate ? "⬇️" : l.includes("translat") ? "🌐" : l.includes("transcrib") ? "✍️" : ICONS[busy] ?? "⏳";
+  const icon = determinate || /model/.test(l) ? "⬇️" : l.includes("translat") ? "🌐" : l.includes("transcrib") ? "✍️" : ICONS[busy] ?? "⏳";
   return (
     <div className={`pcard ${busy}`} role="status" aria-live="polite">
       <div className="prow">

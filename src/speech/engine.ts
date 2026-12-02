@@ -7,35 +7,60 @@ export type SttMode = "builtin" | "native";
 export type TtsMode = "builtin" | "native";
 
 export type Prog = (label: string, pct?: number, detail?: string) => void;
-const worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
+export const WHISPER_MODEL = Capacitor.getPlatform() === "android" ? "onnx-community/whisper-tiny" : "onnx-community/whisper-base";
+let worker: Worker | undefined;
 let seq = 0;
-interface Pending { cached: number; seen: number; res: (v: any) => void; rej: (e: Error) => void; prog?: Prog; title: string; files: Map<string, { loaded: number; total: number }>; max: number }
+interface Pending { res: (v: any) => void; rej: (e: Error) => void; prog?: Prog; title: string; files: Map<string, { loaded: number; total: number }>; activity: () => void }
 const pending = new Map<number, Pending>();
 const mb = (n: number) => (n / 1048576).toFixed(n > 1e8 ? 0 : 1);
-worker.onmessage = (e) => {
+function resetWorker(error: Error) {
+  worker?.terminate();
+  worker = undefined;
+  for (const p of pending.values()) p.rej(error);
+  pending.clear();
+}
+
+function onWorkerMessage(e: MessageEvent) {
   const m = e.data, p = pending.get(m.id);
   if (!p) return;
   if (m.type === "progress") {
     const q = m.p;
-    if (q.status === "initiate" && q.file) {
-      p.seen++;
-      caches.open("transformers-cache").then((c) => c.match(`https://huggingface.co/${q.name}/resolve/main/${q.file}`)).then((hit) => { if (hit) p.cached++; }).catch(() => {});
-    }
+    p.activity();
     if (q.file && ["initiate", "progress", "done"].includes(q.status)) {
       const prev = p.files.get(q.file);
-      const total = q.total ?? prev?.total ?? 0;
-      p.files.set(q.file, { total, loaded: q.status === "done" ? total : q.loaded ?? 0 });
-      let L = 0, T = 0; p.files.forEach((f) => { L += f.loaded; T += f.total; });
-      p.max = Math.max(p.max, T ? (L / T) * 99 : 0); // monotonic: files are discovered progressively
-      p.prog?.(p.cached > 0 && p.cached >= p.seen ? p.title.replace("Downloading", "Loading") + " (cached)" : p.title, p.max, T ? `${mb(L)} / ${mb(T)} MB` : undefined);
-    } else if (q.status === "ready") p.prog?.("Starting engine…", undefined);
+      const total = q.total || prev?.total || 0;
+      const loaded = q.status === "done" ? total || prev?.loaded || 0 : q.loaded ?? prev?.loaded ?? 0;
+      p.files.set(q.file, { total, loaded });
+      const received = [...p.files.values()].reduce((sum, f) => sum + f.loaded, 0);
+      p.prog?.(p.title, undefined, received ? `${mb(received)} MB read so far` : "Connecting to model storage…");
+    } else if (q.status === "ready") p.prog?.(m.phase === "stt" ? "Transcribing recording…" : "Generating audio…");
     return;
   }
   pending.delete(m.id);
   m.type === "error" ? p.rej(new Error(m.error)) : p.res(m);
-};
-const call = (msg: any, prog: Prog | undefined, title: string, tr: Transferable[] = []) =>
-  new Promise<any>((res, rej) => { const id = ++seq; pending.set(id, { res, rej, prog, title, files: new Map(), max: 0, cached: 0, seen: 0 }); worker.postMessage({ ...msg, id }, tr); });
+}
+const call = (msg: any, prog: Prog | undefined, title: string, signal?: AbortSignal) =>
+  new Promise<any>((resolve, reject) => {
+    signal?.throwIfAborted();
+    if (!worker) {
+      worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
+      worker.onmessage = onWorkerMessage;
+      worker.onerror = () => resetWorker(new Error("The speech engine stopped. Please try again."));
+    }
+    let timer: ReturnType<typeof setTimeout>;
+    const abort = () => resetWorker(new DOMException("Stopped", "AbortError"));
+    const cleanup = () => { clearTimeout(timer); signal?.removeEventListener("abort", abort); };
+    const activity = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => resetWorker(new Error("The speech engine stopped responding. Check your connection and retry.")), 90000);
+    };
+    const id = ++seq;
+    pending.set(id, { res: (v) => { cleanup(); resolve(v); }, rej: (e) => { cleanup(); reject(e); }, prog, title, files: new Map(), activity });
+    signal?.addEventListener("abort", abort, { once: true });
+    activity();
+    prog?.(title, undefined, "Checking cached files and connecting to model storage…");
+    worker.postMessage({ ...msg, id });
+  });
 
 // ---------- recording ----------
 export class Recorder {
@@ -49,23 +74,26 @@ export class Recorder {
   }
   /** Returns mono 16 kHz Float32 PCM, as Whisper expects. */
   stop(): Promise<Float32Array> {
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
       this.rec!.onstop = async () => {
         this.stream?.getTracks().forEach((t) => t.stop());
-        const buf = await new Blob(this.chunks).arrayBuffer();
-        const decoded = await this.ctx.decodeAudioData(buf);
-        const off = new OfflineAudioContext(1, Math.ceil(decoded.duration * 16000), 16000);
-        const src = off.createBufferSource(); src.buffer = decoded; src.connect(off.destination); src.start();
-        resolve((await off.startRendering()).getChannelData(0));
+        try {
+          const buf = await new Blob(this.chunks).arrayBuffer();
+          const decoded = await this.ctx.decodeAudioData(buf);
+          const off = new OfflineAudioContext(1, Math.ceil(decoded.duration * 16000), 16000);
+          const src = off.createBufferSource(); src.buffer = decoded; src.connect(off.destination); src.start();
+          resolve((await off.startRendering()).getChannelData(0));
+        } catch (error) { reject(error); }
+        finally { void this.ctx.close().catch(() => {}); }
       };
       this.rec!.stop();
     });
   }
 }
 
-export async function transcribe(pcm: Float32Array, model: string, lang: "fr" | "en", prog?: Prog): Promise<string> {
+export async function transcribe(pcm: Float32Array, model: string, lang: "fr" | "en", prog?: Prog, signal?: AbortSignal): Promise<string> {
   metrics.begin("stt"); const t0 = performance.now();
-  try { return (await call({ type: "stt", audio: pcm, model, lang }, prog, "Downloading Whisper speech model")).text; }
+  try { return (await call({ type: "stt", audio: pcm, model: model || WHISPER_MODEL, lang }, prog, "Preparing Whisper speech model", signal)).text; }
   finally { const dt = (performance.now() - t0) / 1000; metrics.end("stt", { rate: pcm.length / 16000 / dt, unit: "× realtime", latencyMs: dt * 1000 }); }
 }
 
@@ -167,7 +195,7 @@ export async function speak(
   if (!text.trim()) return;
   if (mode === "builtin") {
     metrics.begin("tts"); const t0 = performance.now(); let r: any;
-    try { r = await call({ type: "tts", text }, prog, "Downloading French voice model"); }
+    try { r = await call({ type: "tts", text }, prog, "Preparing French voice model"); }
     finally { const dt = (performance.now() - t0) / 1000; metrics.end("tts", r ? { rate: r.audio.length / r.rate / dt, unit: "× realtime", latencyMs: dt * 1000 } : undefined); }
     audioCtx ??= new AudioContext();
     const buf = audioCtx.createBuffer(1, r.audio.length, r.rate);
