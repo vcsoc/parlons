@@ -1,5 +1,5 @@
 node_modules
 dist
-android
-ios
+.pi
+.DS_Store
 src-tauri/target
