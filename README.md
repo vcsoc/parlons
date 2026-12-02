@@ -6,10 +6,14 @@ One TypeScript codebase → web/PWA, desktop, iOS, Android.
     npm install
     npm run dev          # http://localhost:5173 (use Chrome/Edge/Safari for WebGPU)
 
-## Package
-- **Mobile:** `npx cap add ios && npx cap add android && npm run cap:sync && npx cap open ios|android`
-  (add a mic permission string: `NSMicrophoneUsageDescription` / `RECORD_AUDIO`)
-- **Desktop:** install as PWA, or wrap with Tauri (`npm create tauri-app` → point `frontendDist` at `dist`).
+## Mobile (Capacitor 8)
+    npm run ios        # build + sync + open Xcode  (set your Team under Signing, then Run)
+    npm run android    # build + sync + open Android Studio (needs JDK 21 + Android SDK)
+Re-run after any web change. Native STT uses the OS recognizer (fr-CA); TTS uses OS voices.
+**Mobile caveat:** the on-device LLM needs WebGPU, which phone WebViews mostly lack —
+on mobile, point Settings → Brain at Ollama/LM Studio on your LAN, or OpenAI/Anthropic.
+LAN servers need CORS enabled (Ollama: `OLLAMA_ORIGINS=*`).
+Desktop: install as a PWA from Chrome/Edge, or wrap with Tauri.
 
 ## Built-in (offline, no accounts)
 | Role | Engine |

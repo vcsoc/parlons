@@ -12,7 +12,7 @@ export default defineConfig({
         theme_color: "#1d4ed8", background_color: "#0f172a", display: "standalone",
         icons: [{ src: "icon.svg", sizes: "any", type: "image/svg+xml" }],
       },
-      workbox: { globIgnores: ["**/*.wasm", "**/lib-*.js", "**/worker-*.js"], runtimeCaching: [{ urlPattern: /\/assets\/(lib|worker)-.*\.js$|\.wasm$/, handler: "CacheFirst", options: { cacheName: "engine" } }] },
+      workbox: { globIgnores: ["**/*.wasm", "**/lib-*.js", "**/worker-*.js"], runtimeCaching: [{ urlPattern: /\/assets\/(lib|worker)-.*\.js$|\.wasm$/, handler: "CacheFirst", options: { cacheName: "engine" } }, { urlPattern: /^https:\/\/cdn\.jsdelivr\.net\//, handler: "CacheFirst", options: { cacheName: "engine-cdn" } }] },
     }),
   ],
   worker: { format: "es" },

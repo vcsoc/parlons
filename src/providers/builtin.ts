@@ -1,4 +1,4 @@
-import type { ChatMessage, LLMProvider } from "./types";
+import type { ChatMessage, LLMProvider, ProgressFn } from "./types";
 
 /** On-device LLM via WebLLM (WebGPU). Downloaded once, cached, works offline. */
 export const BUILTIN_MODELS = [
@@ -10,18 +10,20 @@ export const BUILTIN_MODELS = [
 
 let engine: any = null, loadedId = "";
 
-export function builtin(modelId: string, onProgress: (p: string) => void): LLMProvider {
+export function builtin(modelId: string, onProgress: ProgressFn): LLMProvider {
   return {
     label: `On-device ${modelId}`,
     async chat(messages: ChatMessage[], onToken, signal) {
       if (!("gpu" in navigator)) throw new Error("WebGPU not available here — pick a connected provider instead.");
       if (!engine || loadedId !== modelId) {
         const webllm = await import("@mlc-ai/web-llm");
-        engine = await webllm.CreateMLCEngine(modelId, { initProgressCallback: (r) => onProgress(r.text) });
+        const cached = await webllm.hasModelInCache(modelId).catch(() => false);
+        const title = cached ? "Loading on-device model (cached)" : "Downloading on-device model";
+        engine = await webllm.CreateMLCEngine(modelId, { initProgressCallback: (r) => onProgress(title, Math.min(99, r.progress * 100), r.text.replace(/\s+/g, " ").slice(0, 70)) });
         loadedId = modelId;
       }
       let full = "";
-      const stream = await engine.chat.completions.create({ messages, stream: true });
+      const stream = await engine.chat.completions.create({ messages, stream: true, max_tokens: 400, temperature: 0.6, frequency_penalty: 0.5, presence_penalty: 0.3 });
       for await (const chunk of stream) {
         if (signal?.aborted) { engine.interruptGenerate(); break; }
         const t = chunk.choices[0]?.delta?.content ?? "";

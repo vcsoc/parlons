@@ -5,5 +5,7 @@ const config: CapacitorConfig = {
   webDir: "dist",
   // Lets the app call LAN / localhost LLM servers over plain http from the native shell.
   server: { androidScheme: "https", cleartext: true },
+  android: { allowMixedContent: true }, // https app origin -> http LAN servers (Ollama etc.)
+  plugins: { SplashScreen: { launchAutoHide: true, backgroundColor: "#0f172a" }, StatusBar: { style: "DARK", backgroundColor: "#0f172a" } },
 };
 export default config;

@@ -1,0 +1,43 @@
+{
+  "id": "4b733978-739c-4aac-af2b-7eaf988ccf0a",
+  "session": "01a23799-f54f-70d0-86b5-00e9c7556bc5",
+  "project": "/Users/chris/projects/vcsoc/vocab",
+  "deliverAs": "followUp",
+  "createdAt": "2026-12-02T17:26:52.066Z",
+  "items": [
+    {
+      "comment": "the suggested answers aren't showing?",
+      "kind": "rectangle",
+      "points": [
+        [
+          0.16049299568965517,
+          0.11700439453125
+        ],
+        [
+          0.6331492456896551,
+          0.8648109436035156
+        ]
+      ],
+      "width": 1920,
+      "height": 1211,
+      "source": "Parlons — French tutor · whole application",
+      "marks": [
+        {
+          "kind": "rectangle",
+          "points": [
+            [
+              0.16049299568965517,
+              0.11700439453125
+            ],
+            [
+              0.6331492456896551,
+              0.8648109436035156
+            ]
+          ],
+          "comment": "the suggested answers aren't showing?"
+        }
+      ],
+      "file": "1.png"
+    }
+  ]
+}

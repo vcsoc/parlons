@@ -35,6 +35,168 @@
       "role": "assistant",
       "text": "The bundled ONNX runtime is too large to precache. I'll leave it out of the service worker precache and let it load at runtime instead.",
       "timestamp": 1796229703419
+    },
+    {
+      "id": "history-assistant-1796229708439-qz9fw1",
+      "role": "assistant",
+      "text": "I built **Parlons**, a spoken French tutor aimed at TEF/TCF Canada prep, in `/Users/chris/projects/vcsoc/vocab`. It typechecks and builds, but I haven't run it in a browser, so none of the speech or model code has been tested yet.\n\n**What it does**\n- **Voice loop:** press Speak, talk, then press again to send. The tutor replies out loud, starting on the first sentence while the rest is still generating. You can also type, and you can replay any reply or interrupt it.\n- **Exam practice:** scenarios for oral A (get information), oral B (persuade), giving an opinion, daily life in Canada, and pronunciation drills. Levels run A1–C1 with the matching NCLC bands. Each turn gets at most one short correction, with optional English help.\n- **Built-in model:** nothing needs an account. The tutor LLM runs on-device through WebLLM (Qwen or Llama, needs WebGPU). Speech-to-text is Whisper in French. French speech uses either the device's own voices (fr-CA preferred) or an offline MMS-TTS model. Models download on first use and are then cached.\n- **Your own provider:** Settings → Brain accepts Ollama, LM Studio, llama.cpp or vLLM on this machine or your LAN, plus OpenAI, OpenRouter, any custom OpenAI-compatible URL, and Anthropic (Claude). There's a Test connection button, and API keys stay on the device.\n\n**Platforms:** it's one React/TypeScript codebase that runs as a web app and installable PWA. Mobile uses Capacitor, and `capacitor.config.ts` is already set up. The iOS and Android projects aren't created yet. The README gives the commands (`npx cap add ios`, `npx cap add android`) and says to add a microphone permission string. For desktop I'd either use the PWA or add Tauri, which I haven't done.\n\n**Limits to know about**\n- **First test:** run `npm install` then `npm run dev` and try it in Chrome or Edge first.\n- **Speech quality:** the offline MMS French voice sounds noticeably robotic. Device voices sound better, so they're the default. I'd swap in Piper or Kokoro later if its French support is usable.\n- **Whisper speed:** the Whisper model I picked (`whisper-base`) is fast but loses accuracy on accented speech. `whisper-small` is the upgrade if that bothers you.\n- **LAN access:** from a browser, a LAN or localhost server needs CORS enabled (for Ollama, `OLLAMA_ORIGINS=*`). The native mobile shell avoids this.\n- **Test prep:** it gives conversation and speaking practice only. It doesn't simulate the real timed exam or score you.\n\nI'd start with the mobile builds and a tuned French-voice option. Let me know if you want either of those, or a progress and mistakes tracker.",
+      "timestamp": 1796229708439
+    },
+    {
+      "id": "history-user-1796230235472-1vp7rx",
+      "role": "user",
+      "text": "run it now so I can review it",
+      "timestamp": 1796230235472
+    },
+    {
+      "id": "history-assistant-1796230242282-cwj09h",
+      "role": "assistant",
+      "text": "The dev server is running and I opened http://localhost:5173 in your browser. I haven't looked at the page myself.\n\n- **Phone:** use http://192.168.40.108:5173 on the same Wi-Fi. Browsers only allow the microphone on `localhost` or HTTPS, so on a phone the mic will likely be blocked until I add HTTPS.\n- **First run:** the built-in Whisper and LLM models download the first time you use them. That's about 1 GB or more for the LLM, so expect a wait.\n- **Quickest check:** in Settings, set the Brain to a provider you already have (such as Ollama) and use Device voices for TTS and Device recognition for STT. That avoids the big downloads.\n- **Browser:** Chrome or Edge works best.\n\nTo stop the server, run `pkill -f vite`. Send me whatever you hit or want changed.",
+      "timestamp": 1796230242282
+    },
+    {
+      "id": "history-user-1796230388615-iq3pxg",
+      "role": "user",
+      "text": "Add a translate button that will translate audio from english to french then have it show both in text form and then have it respond to it in french.",
+      "timestamp": 1796230388615
+    },
+    {
+      "id": "history-assistant-1796230403210-qqkrg0",
+      "role": "assistant",
+      "text": "I added a **🌐 EN→FR** button next to the mic. It typechecks, but I haven't tried it, since I can't speak into the mic from here. The dev server should hot-reload, so refresh the page.\n\nHow it works:\n1. Tap **🌐 EN→FR**, speak in English, then tap **Send** (the button switches to Send while you're recording).\n2. Your English is transcribed, with Whisper or the browser recognizer switched to English for that turn.\n3. The configured LLM translates it into French.\n4. The French is spoken aloud so you can repeat it.\n5. Your chat bubble shows the French, with the English original underneath (🇬🇧).\n6. The tutor then replies in French, and its reply is spoken and shown too. The French is added to the conversation as what you said, so the tutor treats it as your turn.\n\nThe translation is worded at your selected CEFR level where it can be. The corrections and the Auto-listen option work as before.\n\nThe translate button only shows while the app is idle. During a reply, the mic button turns into Stop, as before.",
+      "timestamp": 1796230403210
+    },
+    {
+      "id": "history-user-1796230442570-ebhlrl",
+      "role": "user",
+      "text": "also in the french responses can you also show the english transaltion below the french, and highlight the words (french and english) as it speaks back to me",
+      "timestamp": 1796230442570
+    },
+    {
+      "id": "history-assistant-1796230483169-h2ci7d",
+      "role": "assistant",
+      "text": "Tutor replies now show the English translation under each French sentence, and the word being spoken is highlighted in both languages. It typechecks, but I haven't listened to it speak. The dev server should hot-reload, so refresh the page.\n\n- **English under French:** each spoken sentence is followed by its English translation in smaller italics. The translation comes from a second request to your chosen model once the reply has streamed, so it appears a moment after the French. It adds one extra model call per reply.\n- **Highlighting:** a yellow highlight follows the current word in the sentence being spoken, and that sentence gets a subtle background. The 🔊 replay button highlights the same way.\n- **French highlighting is exact on some voices only.** Voices that report word positions give an exact highlight, which is typical for iOS and Android voices and many desktop ones. Some voices don't, and the built-in MMS voice never does, so those use an estimate based on elapsed time and can drift by a word or so.\n- **The English highlight is approximate.** It moves proportionally through the sentence, because word-level alignment between the two languages isn't available. It tracks roughly but won't match word for word.\n- **Fallback:** if the model doesn't return one English line per sentence, the English shows as a single block below the French, without highlighting.\n- **Translate mode:** your own English→French bubbles still show the English original underneath, but the French you hear isn't highlighted. Only tutor replies are.\n\nI also changed how the hidden opening turn is handled, so earlier chat bubbles can't be confused with the new ones.",
+      "timestamp": 1796230483169
+    },
+    {
+      "id": "history-user-1796230567894-q33d7r",
+      "role": "user",
+      "text": "when its downloading the model, etc can you have it show the progress in a nice design with a progress bar. also use this to show its progress when its translating or building its response.",
+      "timestamp": 1796230567894
+    },
+    {
+      "id": "history-assistant-1796230607461-tztnei",
+      "role": "assistant",
+      "text": "There's now a progress card above the mic bar. It typechecks, but I haven't seen it run, so the layout and the download percentages are unchecked. Refresh the page to pick it up.\n\n- **Model downloads:** a determinate bar with a percentage and \"x / y MB\", with a note that the download is one-time and cached. It covers three downloads:\n  - the on-device LLM (WebLLM);\n  - Whisper speech recognition;\n  - the built-in French voice.\n- **Download percentage:** it only moves forward. The model files are discovered as they download, so a naive percentage would jump backwards. The WebLLM detail line shows the library's own message text.\n- **Other stages:** these get an animated sliding bar and an icon instead of a percentage:\n  - 🎙️ Listening (red bar);\n  - ✍️ Transcribing;\n  - 🌐 Translating (EN→FR mode);\n  - 🧠 Waiting for the tutor, then Building response with a live token count;\n  - 🔊 Speaking.\n- **When it shows:** the card appears whenever the app is busy and disappears when idle. Idle messages like \"Your turn\" or errors stay in the small status line.\n\nThe sliding bar for the thinking and responding stages is indeterminate, because a model can't say how long a reply will take. The token count is the real progress signal there.\n\nThe background step that fetches the English translations under each French sentence doesn't show on the card. It runs while the tutor is speaking, so the card would just flicker. Tell me if you want it shown.",
+      "timestamp": 1796230607461
+    },
+    {
+      "id": "history-user-1796230925043-jyj7ef",
+      "role": "user",
+      "text": "what model is it using to understand what I'm saying and respond with?",
+      "timestamp": 1796230925043
+    },
+    {
+      "id": "history-assistant-1796230925135-vid5k4",
+      "role": "assistant",
+      "text": "It depends on the settings. These are the defaults the app starts with.\n\n**Understanding your speech (STT)**\n- **Default (Built-in):** `onnx-community/whisper-base`, run on-device through transformers.js. It uses WebGPU if available and falls back to WASM otherwise. Language is forced to French, or English in EN→FR mode.\n- **Alternative (Device/browser recognition):** the browser's own recognizer, such as Chrome's. It isn't a model I control, and in Chrome it usually sends audio to Google's servers.\n\n**Responding (LLM)**\n- **Default (Built-in):** `Qwen2.5-1.5B-Instruct-q4f16_1-MLC` via WebLLM on WebGPU. The Settings dropdown also offers Qwen2.5-3B, Llama-3.2-3B and Qwen2.5-7B.\n- **Alternative:** whatever you configure under Brain, such as Ollama, LM Studio, OpenAI or Claude. The model name is the one you typed in the Model field.\n- This model also does the EN→FR translation and the English gloss under each French sentence.\n\n**Speaking back (TTS)**\n- **Default:** your OS or browser voices, preferring fr-CA.\n- **Built-in option:** `Xenova/mms-tts-fra`, which is offline but sounds robotic.\n\n**Quality:** the 1.5B default is small. For exam practice its French will be noticeably weaker than a bigger model, with simpler corrections and more mistakes in its own replies. For better quality, choose the 3B or 7B built-in model, or connect a larger model through Ollama or an API. `whisper-small` would also improve how well it understands accented speech.\n\nI can add a Whisper model selector in Settings and make a larger LLM the default if you'd like.",
+      "timestamp": 1796230925135
+    },
+    {
+      "id": "history-user-1796231016828-5s1255",
+      "role": "user",
+      "text": "can you add a collapsible right panel that shows these details and also the resource usage on the device for each of these in a nice usage graph for each",
+      "timestamp": 1796231016828
+    },
+    {
+      "id": "history-assistant-1796231077095-hv0bbs",
+      "role": "assistant",
+      "text": "The toggle button would overlap the header on narrow screens. I'm moving it into the header and giving the panel its own close button.",
+      "timestamp": 1796231077095
+    },
+    {
+      "id": "history-assistant-1796231083842-gw6eik",
+      "role": "assistant",
+      "text": "I added the collapsible right panel. It typechecks, but I haven't looked at it running. Open it with the **📊** button in the header (the **Close** button inside the panel closes it), and the panel remembers whether it was open. On desktop it sits beside the chat, and on mobile it slides over as a drawer.\n\nFor each of **Hearing**, **Brain** and **Voice**, the panel shows:\n- **Model and location:** for example `onnx-community/whisper-base`, whether it runs on-device (WebGPU or WASM) or remotely, and your configured model and host if you've connected a provider.\n- **Status:** a \"working\" or \"idle\" pill.\n- **Activity graph:** the share of time that engine was busy, over the last 60 seconds.\n- **Throughput graph:** the Brain shows tokens/s, and Hearing and Voice show speed as a multiple of realtime.\n- **Stats:** last latency, number of runs, and an estimated model memory.\n\nThere's also a **This device** card with the CPU thread count, approximate RAM, the GPU name, and a live graph of the browser's JS heap.\n\n**What the numbers mean:** browsers can't read real per-engine CPU, GPU or RAM figures, so the panel shows what the app can measure itself:\n- **Activity** is the share of time each engine was busy.\n- **Throughput** is measured from the actual requests the app makes.\n- **Model memory** is a size estimate per model, not a measurement.\n- **JS heap** is the browser's own figure and is available on Chrome-based browsers only. It doesn't include GPU or WASM memory, so it will look small even with a model loaded.\n\nThe panel also notes this on screen. True usage numbers would need a native wrapper such as Tauri.\n\nWhen you use device voices or the browser recognizer, the Voice card measures only the time the voice is speaking. For Hearing, the card's activity and speed aren't a model measurement, because that recognizer's work happens outside the app.\n\nThe Brain stats also count the background translation and English-gloss requests, not only the main replies.",
+      "timestamp": 1796231083842
+    },
+    {
+      "id": "history-user-1796231956881-8cccap",
+      "role": "user",
+      "text": "also have the application keep its downloaded models and reuse them instead of it keep redownloading them",
+      "timestamp": 1796231956881
+    },
+    {
+      "id": "history-assistant-1796231967241-76wmu5",
+      "role": "assistant",
+      "text": "First I'll fix the typecheck error. My replace also matched the `TextDecoder` call in `openai.ts`, so I'll check that file and the model cache setup.",
+      "timestamp": 1796231967241
+    },
+    {
+      "id": "history-assistant-1796231996185-9r0uko",
+      "role": "assistant",
+      "text": "Typecheck and build pass. I haven't run any of this in a browser, so please try it and tell me what breaks. Refresh the page to load it.\n\n## Annotation fixes\n- **Repeating replies:** one reply in your screenshot looped on \"Comment ça va ?\" for about 12 sentences. The 1.5B model had no limit on length or repetition. Replies are now capped at about 400 tokens, with repetition penalties on the built-in, OpenAI-compatible and Anthropic paths. The prompt asks for at most 3 sentences and a single question. If a sentence repeats, or the reply passes 5 sentences, the reply is stopped and the duplicates are dropped before they're shown or spoken. This makes loops much rarer but the small model can still wander, and the 3B or 7B model would help more.\n- **Suggested answers under one question:** I read your comment as wanting the tutor to ask one question and offer example answers beneath it. The tutor now ends its reply with 2–3 short example answers, shown indented under the question in an \"You could answer:\" box. Each has its own 🔊 and English translation, and a small model may sometimes ignore this format.\n- **Speaker icon:** every French sentence of a tutor reply, and every suggested answer, now has a 🔊 in front that replays it, with word highlighting. I kept the existing replay button for the whole reply. If you meant only one icon per whole reply, I can remove the per-sentence ones.\n\n## Model caching\n- **Cache backend:** the models already cached in the browser's storage, and reloads should have reused them. What looked like a re-download was probably the cached files loading while the progress bar ran, or the browser clearing the storage. I couldn't confirm which from here.\n- **Persistence:** the app now asks the browser at startup to protect the downloaded models from automatic cleanup. Safari in particular is quick to clear site data, and it may decline the request.\n- **Cached vs downloading:** the progress card now says \"Loading … (cached)\" instead of \"Downloading …\" when the files are already stored.\n- **Storage settings:** Settings has a new \"Downloaded models\" section. It shows how much space the models use, whether they're protected from cleanup, and a button to clear them.\n- **Offline runtime:** the engine files that the app fetches from a CDN are now cached too, so the app should keep working offline.\n\nIf a model still downloads again after a reload, open Settings → Downloaded models and tell me what the storage line says. The \"may clear it when space is low\" warning would point to the browser rather than the app.",
+      "timestamp": 1796231996185
+    },
+    {
+      "id": "history-assistant-1796232187830-z13ogb",
+      "role": "assistant",
+      "text": "The screenshot shows why nothing appeared. The tutor reply has no suggestions at all. The small model ignored the `[SUGGESTIONS]` format I'd asked for in the main reply, so I'm making suggestions their own request. After each tutor reply, a short separate request writes 2 practical French answers with their English translations. This doesn't depend on the main model following a format.",
+      "timestamp": 1796232187830
+    },
+    {
+      "id": "history-assistant-1796232206332-vx7o3r",
+      "role": "assistant",
+      "text": "Each tutor reply now gets suggested answers under the question, ready for you to read back. It typechecks, but I haven't run it, so I haven't seen the box appear. Refresh the page to load it.\n\n- **Separate request:** once the tutor finishes its reply, the app asks the model in its own request for 2 short, practical first-person French answers to what the tutor just said. The answers are written at your selected level, and each comes with an English translation.\n- **What you see:** a \"Preparing suggested answers…\" line appears first, then a box titled \"Try saying (read it back):\". Each answer sits next to a 🔊 button that plays it, with word highlighting. Read the answer back and the tutor continues from there.\n- **Order of requests:** the English translation of the tutor's own sentences is fetched first, then the suggestions. An on-device model can only handle one request at a time. The suggestions therefore show up a few seconds after the reply, and slightly later on the on-device model.\n- **Cost:** it adds one more model call per tutor reply. With a paid provider that means a little extra usage, and the Brain panel's \"Runs\" count will rise faster.\n- **Small-model risk:** the suggestion request asks for a strict \"French || English\" format. If the small model ignores it, that reply simply shows no suggestions and nothing else breaks. A larger model follows the format more reliably.\n\nI also removed the `[SUGGESTIONS]` instruction from the tutor's main prompt, since the model was ignoring it and it made the prompt longer.",
+      "timestamp": 1796232206332
+    },
+    {
+      "id": "history-assistant-1796232412110-wni3cw",
+      "role": "assistant",
+      "text": "The Brain panel's \"Runs\" counter shows 7, so the suggestion requests did run. Two replies account for 7 calls: three calls for the first and four for the second, including the translation. The model's output must have failed my strict \"French || English\" parsing, so the failure was silent. I'll make the parsing tolerant, translate any French-only lines automatically, and show a visible retry button if it still fails.",
+      "timestamp": 1796232412110
+    },
+    {
+      "id": "history-assistant-1796232430832-o034x2",
+      "role": "assistant",
+      "text": "I fixed the silent failure, and it typechecks, but I haven't seen suggested answers appear on my side. Refresh and send a message. That's the real test, and tell me what you see.\n\n**What was wrong:** I diagnosed this from the Brain panel's \"Runs\" counter, which reads 7, so the suggestion requests were running. I asked the model for a strict `French || English` format, and the small 1.5B model must not have followed it. The parser then found nothing and hid the box without any message.\n\n**What changed**\n- **Format:** the prompt now includes two worked examples, which small models follow more reliably.\n- **Parsing:** it accepts several formats: `fr || en`, `fr | en`, `fr (en)`, `fr - en`, or French only. It skips lines like \"Here are two answers:\". If a line has no English, a follow-up request translates it automatically.\n- **Failure message:** if no suggestions can be produced, the bubble shows \"Couldn't generate suggestions. **Try again**\" instead of nothing.\n\nI couldn't capture the model's actual output from here, so I can't confirm what it returned. If the retry button shows up repeatedly, the 1.5B model is too weak for this step. Switching the Brain to the 3B model, or to Ollama or an API, would fix it more reliably than more parsing.\n\nSeparately, in your screenshot the tutor's second reply (\"Je vais bien, merci. Et vous ?\") answers your question instead of continuing the lesson. It's another sign the 1.5B model struggles with the tutor role, and the larger model would help there too.",
+      "timestamp": 1796232430832
+    },
+    {
+      "id": "history-user-1796232766965-ozpckl",
+      "role": "user",
+      "text": "build a mobile app for android and ios",
+      "timestamp": 1796232766965
+    },
+    {
+      "id": "history-assistant-1796232783932-v1lw6u",
+      "role": "assistant",
+      "text": "Capacitor 9 needs Node 24 and this machine has Node 22. I'll pin everything to Capacitor 8, which supports Node 22.",
+      "timestamp": 1796232783932
+    },
+    {
+      "id": "history-assistant-1796232788869-egfx62",
+      "role": "assistant",
+      "text": "Both platforms are generated. Next I'll add native speech recognition, because Web Speech doesn't exist inside mobile WebViews. I'll also add the permissions and the LAN networking settings.",
+      "timestamp": 1796232788869
+    },
+    {
+      "id": "history-assistant-1796232818964-flx7yi",
+      "role": "assistant",
+      "text": "Sync worked. I'll remove a stray empty plist key, then build the iOS app for the simulator.",
+      "timestamp": 1796232818964
+    },
+    {
+      "id": "history-assistant-1796232921319-j1327u",
+      "role": "assistant",
+      "text": "The iOS build succeeded. I'll run it in the simulator so you can look at it.",
+      "timestamp": 1796232921319
+    },
+    {
+      "id": "history-assistant-1796232952290-mv0rlb",
+      "role": "assistant",
+      "text": "It launches and renders correctly on the iPhone simulator. I'll do some small mobile polish and add scripts and docs.",
+      "timestamp": 1796232952290
     }
   ],
   "cursor": null,

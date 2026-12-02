@@ -1,7 +1,8 @@
+import { metrics } from "../metrics";
 import { anthropic } from "./anthropic";
 import { builtin } from "./builtin";
 import { openAICompatible } from "./openai";
-import type { LLMProvider, ProviderConfig } from "./types";
+import type { LLMProvider, ProgressFn, ProviderConfig } from "./types";
 
 export const PRESETS: Record<string, Partial<ProviderConfig> & { label: string }> = {
   builtin: { label: "Built-in (on-device)", kind: "builtin", model: "Qwen2.5-1.5B-Instruct-q4f16_1-MLC" },
@@ -13,7 +14,25 @@ export const PRESETS: Record<string, Partial<ProviderConfig> & { label: string }
   custom: { label: "Custom OpenAI-compatible URL", kind: "openai-compatible", baseUrl: "http://192.168.1.50:8080/v1", model: "" },
 };
 
-export function makeProvider(cfg: ProviderConfig, onProgress: (s: string) => void): LLMProvider {
+function tracked(p: LLMProvider): LLMProvider {
+  return {
+    ...p,
+    async chat(m, onTok, sig) {
+      metrics.begin("llm"); const t0 = performance.now(); let first = 0, n = 0;
+      try { return await p.chat(m, (t) => { if (!first) first = performance.now(); n++; onTok(t); }, sig); }
+      finally {
+        const t1 = performance.now();
+        metrics.end("llm", { rate: first && n > 1 ? n / ((t1 - first) / 1000) : undefined, unit: "tok/s", latencyMs: (first || t1) - t0 });
+      }
+    },
+  };
+}
+
+export function makeProvider(cfg: ProviderConfig, onProgress: ProgressFn): LLMProvider {
+  return tracked(raw(cfg, onProgress));
+}
+
+function raw(cfg: ProviderConfig, onProgress: ProgressFn): LLMProvider {
   switch (cfg.kind) {
     case "builtin": return builtin(cfg.model, onProgress);
     case "anthropic": return anthropic(cfg);

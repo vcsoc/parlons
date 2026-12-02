@@ -1,0 +1,43 @@
+{
+  "id": "b3c6ea60-51cd-4d4e-bec9-bbae97397d96",
+  "session": "01a23799-f54f-70d0-86b5-00e9c7556bc5",
+  "project": "/Users/chris/projects/vcsoc/vocab",
+  "deliverAs": "followUp",
+  "createdAt": "2026-12-02T17:23:07.791Z",
+  "items": [
+    {
+      "comment": "Under each question type response, can you show a suggested practical french response (in text) that I could read back to the model as practice",
+      "kind": "rectangle",
+      "points": [
+        [
+          0.20207146705665024,
+          0.3391075134277344
+        ],
+        [
+          0.46259717518472904,
+          0.3606414794921875
+        ]
+      ],
+      "width": 1920,
+      "height": 1211,
+      "source": "Parlons — French tutor · whole application",
+      "marks": [
+        {
+          "kind": "rectangle",
+          "points": [
+            [
+              0.20207146705665024,
+              0.3391075134277344
+            ],
+            [
+              0.46259717518472904,
+              0.3606414794921875
+            ]
+          ],
+          "comment": "Under each question type response, can you show a suggested practical french response (in text) that I could read back to the model as practice"
+        }
+      ],
+      "file": "1.png"
+    }
+  ]
+}

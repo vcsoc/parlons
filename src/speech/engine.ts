@@ -1,19 +1,40 @@
+import { Capacitor } from "@capacitor/core";
+import { SpeechRecognition } from "@capacitor-community/speech-recognition";
+import { metrics } from "../metrics";
 // Unified speech API: STT + TTS, each either on-device (worker) or OS/browser native.
 export type SttMode = "builtin" | "native";
 export type TtsMode = "builtin" | "native";
 
+export type Prog = (label: string, pct?: number, detail?: string) => void;
 const worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
 let seq = 0;
-const pending = new Map<number, { res: (v: any) => void; rej: (e: Error) => void; prog?: (s: string) => void }>();
+interface Pending { cached: number; seen: number; res: (v: any) => void; rej: (e: Error) => void; prog?: Prog; title: string; files: Map<string, { loaded: number; total: number }>; max: number }
+const pending = new Map<number, Pending>();
+const mb = (n: number) => (n / 1048576).toFixed(n > 1e8 ? 0 : 1);
 worker.onmessage = (e) => {
   const m = e.data, p = pending.get(m.id);
   if (!p) return;
-  if (m.type === "progress") { p.prog?.(m.p.status === "progress" ? `${m.p.file} ${Math.round(m.p.progress)}%` : m.p.status); return; }
+  if (m.type === "progress") {
+    const q = m.p;
+    if (q.status === "initiate" && q.file) {
+      p.seen++;
+      caches.open("transformers-cache").then((c) => c.match(`https://huggingface.co/${q.name}/resolve/main/${q.file}`)).then((hit) => { if (hit) p.cached++; }).catch(() => {});
+    }
+    if (q.file && ["initiate", "progress", "done"].includes(q.status)) {
+      const prev = p.files.get(q.file);
+      const total = q.total ?? prev?.total ?? 0;
+      p.files.set(q.file, { total, loaded: q.status === "done" ? total : q.loaded ?? 0 });
+      let L = 0, T = 0; p.files.forEach((f) => { L += f.loaded; T += f.total; });
+      p.max = Math.max(p.max, T ? (L / T) * 99 : 0); // monotonic: files are discovered progressively
+      p.prog?.(p.cached > 0 && p.cached >= p.seen ? p.title.replace("Downloading", "Loading") + " (cached)" : p.title, p.max, T ? `${mb(L)} / ${mb(T)} MB` : undefined);
+    } else if (q.status === "ready") p.prog?.("Starting engine…", undefined);
+    return;
+  }
   pending.delete(m.id);
   m.type === "error" ? p.rej(new Error(m.error)) : p.res(m);
 };
-const call = (msg: any, prog?: (s: string) => void, tr: Transferable[] = []) =>
-  new Promise<any>((res, rej) => { const id = ++seq; pending.set(id, { res, rej, prog }); worker.postMessage({ ...msg, id }, tr); });
+const call = (msg: any, prog: Prog | undefined, title: string, tr: Transferable[] = []) =>
+  new Promise<any>((res, rej) => { const id = ++seq; pending.set(id, { res, rej, prog, title, files: new Map(), max: 0, cached: 0, seen: 0 }); worker.postMessage({ ...msg, id }, tr); });
 
 // ---------- recording ----------
 export class Recorder {
@@ -41,12 +62,28 @@ export class Recorder {
   }
 }
 
-export async function transcribe(pcm: Float32Array, model: string, prog?: (s: string) => void): Promise<string> {
-  return (await call({ type: "stt", audio: pcm, model }, prog)).text;
+export async function transcribe(pcm: Float32Array, model: string, lang: "fr" | "en", prog?: Prog): Promise<string> {
+  metrics.begin("stt"); const t0 = performance.now();
+  try { return (await call({ type: "stt", audio: pcm, model, lang }, prog, "Downloading Whisper speech model")).text; }
+  finally { const dt = (performance.now() - t0) / 1000; metrics.end("stt", { rate: pcm.length / 16000 / dt, unit: "× realtime", latencyMs: dt * 1000 }); }
 }
 
 // ---------- native speech recognition (Web Speech API; fr-CA) ----------
 export function nativeListen(lang: string): { result: Promise<string>; stop: () => void } {
+  if (Capacitor.isNativePlatform()) { // iOS/Android: OS recognizer through the Capacitor plugin (WebViews have no Web Speech API)
+    let last = "", handle: { remove: () => Promise<void> } | undefined, resolve!: (v: string) => void, reject!: (e: Error) => void;
+    const result = new Promise<string>((res, rej) => { resolve = res; reject = rej; });
+    (async () => {
+      const perm = await SpeechRecognition.requestPermissions();
+      if (perm.speechRecognition !== "granted") throw new Error("Speech recognition permission denied — enable it in system Settings.");
+      handle = await SpeechRecognition.addListener("partialResults", (d: { matches?: string[] }) => { last = d.matches?.[0] ?? last; });
+      await SpeechRecognition.start({ language: lang, maxResults: 1, partialResults: true, popup: false });
+    })().catch((e) => reject(new Error(e?.message ?? String(e))));
+    return {
+      result,
+      stop: () => { void SpeechRecognition.stop().catch(() => {}); setTimeout(() => { void handle?.remove(); resolve(last); }, 500); },
+    };
+  }
   const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
   if (!SR) throw new Error("Native speech recognition not supported on this platform — use built-in Whisper.");
   const r = new SR(); r.lang = lang; r.interimResults = false;
@@ -65,16 +102,28 @@ let current: AudioBufferSourceNode | undefined;
 
 export function stopSpeaking() { current?.stop(); speechSynthesis.cancel(); }
 
-export async function speak(text: string, mode: TtsMode, opts: { lang: string; rate: number; voiceURI?: string }, prog?: (s: string) => void) {
+/** onProgress(frac 0..1, charIndex?) fires while speaking. Exact char index when the voice reports word
+ *  boundaries; otherwise an estimate from elapsed time. */
+export async function speak(
+  text: string, mode: TtsMode, opts: { lang: string; rate: number; voiceURI?: string },
+  prog?: Prog, onProgress?: (frac: number, charIndex?: number) => void,
+) {
   if (!text.trim()) return;
   if (mode === "builtin") {
-    const r = await call({ type: "tts", text }, prog);
+    metrics.begin("tts"); const t0 = performance.now(); let r: any;
+    try { r = await call({ type: "tts", text }, prog, "Downloading French voice model"); }
+    finally { const dt = (performance.now() - t0) / 1000; metrics.end("tts", r ? { rate: r.audio.length / r.rate / dt, unit: "× realtime", latencyMs: dt * 1000 } : undefined); }
     audioCtx ??= new AudioContext();
     const buf = audioCtx.createBuffer(1, r.audio.length, r.rate);
     buf.copyToChannel(r.audio, 0);
     const src = audioCtx.createBufferSource(); src.buffer = buf; src.playbackRate.value = opts.rate;
     src.connect(audioCtx.destination); current = src;
-    await new Promise<void>((done) => { src.onended = () => done(); src.start(); });
+    await new Promise<void>((done) => {
+      let raf = 0; const t0 = audioCtx!.currentTime, dur = buf.duration / opts.rate;
+      const tick = () => { onProgress?.(Math.min(1, (audioCtx!.currentTime - t0) / dur)); raf = requestAnimationFrame(tick); };
+      src.onended = () => { cancelAnimationFrame(raf); done(); };
+      src.start(); tick();
+    });
   } else {
     await new Promise<void>((done) => {
       const u = new SpeechSynthesisUtterance(text);
@@ -83,7 +132,15 @@ export async function speak(text: string, mode: TtsMode, opts: { lang: string; r
         speechSynthesis.getVoices().find((v) => v.lang === opts.lang) ??
         speechSynthesis.getVoices().find((v) => v.lang.startsWith("fr"));
       if (v) u.voice = v;
-      u.onend = u.onerror = () => done();
+      let gotBoundary = false, timer = 0;
+      const t0 = performance.now(), est = (text.length / (14 * opts.rate)) * 1000; // ~14 chars/s fallback
+      u.onboundary = (e) => { gotBoundary = true; onProgress?.(e.charIndex / text.length, e.charIndex); };
+      let counted = false;
+      u.onstart = () => {
+        counted = true; metrics.begin("tts");
+        timer = window.setInterval(() => { if (!gotBoundary) onProgress?.(Math.min(0.99, (performance.now() - t0) / est)); }, 80);
+      };
+      u.onend = u.onerror = () => { clearInterval(timer); if (counted) { counted = false; metrics.end("tts"); } done(); };
       speechSynthesis.speak(u);
     });
   }

@@ -2,27 +2,40 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { makeProvider } from "./providers";
 import type { ChatMessage } from "./providers/types";
 import { Recorder, frenchVoices, nativeListen, speak, stopSpeaking, transcribe } from "./speech/engine";
-import { SCENARIOS, splitReply, systemPrompt } from "./tutor/prompts";
+import { SCENARIOS, SENTENCE, glossPrompt, norm, parseGloss, parseSuggestions, suggestPrompt, splitReply, splitSentences, systemPrompt, translatePrompt } from "./tutor/prompts";
+import { Highlight } from "./Highlight";
+import { EnginePanel } from "./EnginePanel";
+import { ProgressCard, type Activity } from "./ProgressCard";
 import { useSettings } from "./settings";
 import { SettingsPanel } from "./SettingsPanel";
 
-interface Turn { role: "user" | "assistant"; text: string; correction?: string }
+interface Turn { id: number; role: "user" | "assistant"; text: string; correction?: string; suggestions?: string[]; original?: string; hidden?: boolean; en?: string[]; enSug?: string[]; suggesting?: boolean; suggestFailed?: boolean }
+interface Playing { id: number; sentence: number; frac: number; charIndex?: number }
 
-/** Pulls complete sentences off the front of a streaming buffer so TTS can start early. */
-const SENTENCE = /^(.+?[.!?…]+["»)]?)(\s+|$)/s;
+let nextId = 1;
 
 export function App() {
   const [s, patch] = useSettings();
   const [turns, setTurns] = useState<Turn[]>([]);
-  const [status, setStatus] = useState("Ready");
+  const [act, setAct] = useState<Activity>({ label: "Ready" });
+  const setStatus = (label: string, pct?: number, detail?: string) => setAct({ label, pct, detail });
   const [busy, setBusy] = useState<"idle" | "listening" | "thinking" | "speaking">("idle");
   const [showSettings, setShowSettings] = useState(false);
+  const [panel, setPanel] = useState(() => localStorage.getItem("parlons.panel") === "1");
+  const togglePanel = () => setPanel((p) => { localStorage.setItem("parlons.panel", p ? "0" : "1"); return !p; });
   const [text, setText] = useState("");
   const rec = useRef<Recorder | null>(null);
   const native = useRef<ReturnType<typeof nativeListen> | null>(null);
   const abort = useRef<AbortController | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
   const history = useRef<ChatMessage[]>([]);
+  const translating = useRef(false);
+  const [playing, setPlaying] = useState<Playing | null>(null);
+  const say = (text: string, id?: number, sentence = 0) =>
+    speak(text, s.tts, { lang: s.lang, rate: s.rate, voiceURI: s.voiceURI }, setStatus,
+      id === undefined ? undefined : (frac, charIndex) => setPlaying({ id, sentence, frac, charIndex }))
+      .finally(() => setPlaying((p) => (p && p.id === id && p.sentence === sentence ? null : p)));
+  async function replay(turn: Turn) { for (const [i, sx] of splitSentences(turn.text).entries()) await say(sx, turn.id, i); }
 
   useEffect(() => { speechSynthesis.getVoices(); }, []);
   useEffect(() => bottom.current?.scrollIntoView({ behavior: "smooth" }), [turns]);
@@ -33,50 +46,92 @@ export function App() {
     [s.exam, s.level, scenario, s.nativeHelp, s.correct],
   );
 
-  async function respond(userText: string) {
-    setTurns((t) => [...t, { role: "user", text: userText }, { role: "assistant", text: "" }]);
+  /** Generates practical answers (FR + EN) for a tutor message. Tolerant of sloppy small-model output. */
+  async function suggest(id: number, tutorText: string) {
+    const upd = (p: Partial<Turn>) => setTurns((t) => t.map((x) => (x.id === id ? { ...x, ...p } : x)));
+    upd({ suggesting: true, suggestFailed: false });
+    try {
+      const prov = makeProvider(s.provider, setStatus);
+      let ps = parseSuggestions(await prov.chat([{ role: "system", content: suggestPrompt(s.level) }, { role: "user", content: tutorText }], () => {}));
+      if (!ps.length) throw new Error("no suggestions parsed");
+      if (ps.some((q) => !q.en)) { // French-only lines: translate them
+        const o = await prov.chat([{ role: "system", content: glossPrompt }, { role: "user", content: ps.map((q, i) => `${i + 1}. ${q.fr}`).join("\n") }], () => {});
+        const g = parseGloss(o, ps.length);
+        ps = ps.map((q, i) => ({ fr: q.fr, en: q.en || g?.[i] || "" }));
+      }
+      upd({ suggesting: false, suggestions: ps.map((q) => q.fr), enSug: ps.map((q) => q.en) });
+    } catch { upd({ suggesting: false, suggestFailed: true }); }
+  }
+
+  async function respond(userText: string, original?: string, hidden = false) {
+    const aId = nextId++;
+    setTurns((t) => [...t, { id: nextId++, role: "user", text: userText, original, hidden }, { id: aId, role: "assistant", text: "" }]);
     history.current.push({ role: "user", content: userText });
-    setBusy("thinking"); setStatus("Thinking…");
+    setBusy("thinking"); setStatus("Waiting for the tutor…");
     abort.current = new AbortController();
     const provider = makeProvider(s.provider, setStatus);
-    let buf = "", full = "", inCorrection = false;
-    const speakQueue: Promise<void>[] = [];
-    let chain = Promise.resolve();
+    let buf = "", full = "", inCorrection = false, tokens = 0, loopStopped = false;
+    const spokenKeys = new Set<string>();
+    let chain = Promise.resolve(), sIdx = 0;
     const enqueue = (sentence: string) => {
-      chain = chain.then(() => speak(sentence, s.tts, { lang: s.lang, rate: s.rate, voiceURI: s.voiceURI }, setStatus));
-      speakQueue.push(chain);
+      const k = norm(sentence);
+      if (spokenKeys.has(k) || sIdx >= 5) { loopStopped = true; abort.current?.abort(); return; } // runaway/repeating output: cut it off
+      spokenKeys.add(k);
+      const i = sIdx++;
+      chain = chain.then(() => say(sentence, aId, i));
     };
     try {
       await provider.chat([{ role: "system", content: system }, ...history.current], (tok) => {
-        full += tok;
-        const { spoken, correction } = splitReply(full);
-        setTurns((t) => [...t.slice(0, -1), { role: "assistant", text: spoken, correction }]);
+        full += tok; tokens++;
+        setAct({ label: "Building response", detail: `${tokens} tokens` });
+        if (loopStopped) return;
+        const { spoken, correction, suggestions } = splitReply(full);
+        setTurns((t) => t.map((x) => (x.id === aId ? { ...x, text: spoken, correction, suggestions } : x)));
         if (inCorrection) return;
         buf += tok;
-        const k = buf.indexOf("[CORRECTION]");
+        const k = buf.search(/\[(CORRECTION|SUGGESTIONS)\]/);
         if (k >= 0) { buf = buf.slice(0, k); inCorrection = true; }
         let m;
         while ((m = SENTENCE.exec(buf)) && (inCorrection || buf.length > m[0].length)) {
           setBusy("speaking"); enqueue(m[1]); buf = buf.slice(m[0].length);
         }
       }, abort.current.signal);
-      if (buf.trim()) { setBusy("speaking"); enqueue(buf); }
-      await chain;
+      if (buf.trim() && !loopStopped) { setBusy("speaking"); enqueue(buf); }
       history.current.push({ role: "assistant", content: full });
+      // English gloss, one line per spoken sentence (shown under the French, highlighted in sync).
+      const { spoken: finalSpoken, suggestions: sug = [] } = splitReply(full);
+      const frSents = splitSentences(finalSpoken), all = [...frSents, ...sug];
+      // Sequential follow-ups (an on-device engine can't run two generations at once):
+      // 1) English gloss under the French, 2) practical suggested answers to read back.
+      const lastTutor = finalSpoken;
+      void (async () => {
+        try {
+          if (all.length) {
+            const o = await makeProvider(s.provider, setStatus).chat([{ role: "system", content: glossPrompt }, { role: "user", content: all.map((x, i) => `${i + 1}. ${x}`).join("\n") }], () => {});
+            const g = parseGloss(o, all.length);
+            const en = g ? g.slice(0, frSents.length) : [o.trim()], enSug = g ? g.slice(frSents.length) : undefined;
+            setTurns((t) => t.map((x) => (x.id === aId ? { ...x, en, enSug } : x)));
+          }
+          if (!sug.length && lastTutor) await suggest(aId, lastTutor);
+        } catch { setTurns((t) => t.map((x) => (x.id === aId ? { ...x, suggesting: false } : x))); }
+      })();
+      await chain;
       setStatus("Your turn");
     } catch (e: any) {
-      setStatus(`Error: ${e.message}`);
+      if (loopStopped) setStatus("Your turn"); else setStatus(`Error: ${e.message}`);
     } finally {
       setBusy("idle");
-      if (s.autoListen && !abort.current?.signal.aborted) void startListening();
+            if (s.autoListen && (!abort.current?.signal.aborted || loopStopped)) void startListening();
     }
   }
 
-  async function startListening() {
+  async function startListening(translate = false) {
     stopSpeaking();
+    translating.current = translate;
+    const lang = translate ? "en-US" : s.lang;
     try {
       setBusy("listening"); setStatus("Listening… tap to send");
-      if (s.stt === "native") native.current = nativeListen(s.lang);
+      if (s.stt === "native") native.current = nativeListen(lang);
       else { rec.current = new Recorder(); await rec.current.start(); }
     } catch (e: any) { setBusy("idle"); setStatus(`Mic error: ${e.message}`); }
   }
@@ -86,9 +141,16 @@ export function App() {
       setStatus("Transcribing…"); setBusy("thinking");
       let said = "";
       if (s.stt === "native") { native.current!.stop(); said = await native.current!.result; }
-      else said = await transcribe(await rec.current!.stop(), "", setStatus);
+      else said = await transcribe(await rec.current!.stop(), "", translating.current ? "en" : "fr", setStatus);
       if (!said) { setBusy("idle"); setStatus("Didn't catch that — try again"); return; }
-      await respond(said);
+      if (translating.current) {
+        setStatus("Translating…");
+        const fr = (await makeProvider(s.provider, setStatus).chat(
+          [{ role: "system", content: translatePrompt(s.level) }, { role: "user", content: said }], () => {})).trim();
+        setBusy("speaking"); setStatus("Say it after me…");
+        await say(fr);
+        await respond(fr, said);
+      } else await respond(said);
     } catch (e: any) { setBusy("idle"); setStatus(`Error: ${e.message}`); }
   }
 
@@ -96,20 +158,21 @@ export function App() {
   function reset() { interrupt(); setTurns([]); history.current = []; }
   async function opener() {
     if (turns.length) return;
-    await respond("Bonjour! Commençons.");
-    setTurns((t) => t.slice(1)); // hide the synthetic first user turn
+    await respond("Bonjour! Commençons.", undefined, true);
   }
 
-  const micAction = busy === "listening" ? stopListening : busy === "idle" ? startListening : interrupt;
+  const micAction = busy === "listening" ? stopListening : busy === "idle" ? () => startListening(false) : interrupt;
   const micLabel = { idle: "🎤 Speak", listening: "⏹ Send", thinking: "✋ Stop", speaking: "✋ Stop" }[busy];
 
   return (
+    <div className="shell">
     <div className="app">
       <header>
         <strong>Parlons</strong>
         <span className="tag">{s.exam} · {s.level} · {scenario.title}</span>
         <span className="sp" />
         <button onClick={reset}>New</button>
+        <button onClick={togglePanel} title="Engine & resources">📊</button>
         <button onClick={() => setShowSettings(true)}>⚙︎</button>
       </header>
 
@@ -121,25 +184,71 @@ export function App() {
             <button className="primary" onClick={opener}>Start the conversation</button>
           </div>
         )}
-        {turns.map((t, i) => (
-          <div key={i} className={`bubble ${t.role}`}>
-            <div>{t.text || "…"}</div>
-            {t.role === "assistant" && t.text && <button className="mini" onClick={() => speak(t.text, s.tts, { lang: s.lang, rate: s.rate, voiceURI: s.voiceURI })}>🔊 replay</button>}
-            {t.correction && <div className="fix">💡 {t.correction}</div>}
-          </div>
-        ))}
+        {turns.filter((x) => !x.hidden).map((t) => {
+          const fr = t.role === "assistant" ? splitSentences(t.text) : [t.text];
+          return (
+            <div key={t.id} className={`bubble ${t.role}`}>
+              {!t.text && "…"}
+              {fr.map((sx, i) => {
+                const on = playing?.id === t.id && playing.sentence === i ? playing : null;
+                const en = t.en && t.en.length === fr.length ? t.en[i] : undefined;
+                const pos = on ? (on.charIndex ?? Math.floor(on.frac * sx.length)) : undefined;
+                return (
+                  <div key={i} className={`sent ${on ? "active" : ""}`}>
+                    <div className="line">
+                      {t.role === "assistant" && <button className="spk" title="Play this sentence" onClick={() => say(sx, t.id, i)}>🔊</button>}
+                      <div>
+                        <div><Highlight text={sx} pos={pos} /></div>
+                        {en && <div className="en"><Highlight text={en} pos={on ? Math.floor((pos! / sx.length) * en.length) : undefined} /></div>}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+              {t.suggestFailed && !t.suggestions?.length && <div className="sugs"><div className="sugh">Couldn't generate suggestions. <button className="mini" onClick={() => suggest(t.id, t.text)}>Try again</button></div></div>}
+              {t.suggesting && !t.suggestions?.length && <div className="sugs"><div className="sugh">Preparing suggested answers…</div></div>}
+              {t.suggestions && t.suggestions.length > 0 && (
+                <div className="sugs">
+                  <div className="sugh">Try saying (read it back):</div>
+                  {t.suggestions.map((sx, j) => {
+                    const on = playing?.id === t.id && playing.sentence === 100 + j ? playing : null;
+                    const en = t.enSug?.[j];
+                    const pos = on ? (on.charIndex ?? Math.floor(on.frac * sx.length)) : undefined;
+                    return (
+                      <div key={j} className="line sug">
+                        <button className="spk" title="Hear this answer" onClick={() => say(sx, t.id, 100 + j)}>🔊</button>
+                        <div>
+                          <div><Highlight text={sx} pos={pos} /></div>
+                          {en && <div className="en"><Highlight text={en} pos={on ? Math.floor((pos! / sx.length) * en.length) : undefined} /></div>}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+              {t.role === "assistant" && t.en && t.en.length !== fr.length && <div className="en">{t.en.join(" ")}</div>}
+              {t.original && <div className="orig">🇬🇧 {t.original}</div>}
+              {t.role === "assistant" && t.text && <button className="mini" onClick={() => replay(t)}>🔊 replay</button>}
+              {t.correction && <div className="fix">💡 {t.correction}</div>}
+            </div>
+          );
+        })}
         <div ref={bottom} />
       </main>
 
       <footer>
-        <div className="status">{status}</div>
+        <ProgressCard act={act} busy={busy} />
+        <div className="status">{act.label}</div>
         <form onSubmit={(e) => { e.preventDefault(); if (text.trim() && busy === "idle") { respond(text.trim()); setText(""); } }}>
-          <input value={text} onChange={(e) => setText(e.target.value)} placeholder="…or type in French" />
+          <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Type in French…" />
         </form>
+        {busy === "idle" && <button onClick={() => startListening(true)} title="Speak English, hear it in French">🌐 EN→FR</button>}
         <button className={`mic ${busy}`} onClick={micAction}>{micLabel}</button>
       </footer>
 
       {showSettings && <SettingsPanel s={s} patch={patch} voices={frenchVoices()} onClose={() => setShowSettings(false)} />}
+    </div>
+    <EnginePanel s={s} open={panel} onToggle={togglePanel} />
     </div>
   );
 }

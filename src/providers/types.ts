@@ -15,3 +15,5 @@ export interface ProviderConfig {
   apiKey: string;
   model: string;
 }
+
+export type ProgressFn = (label: string, pct?: number, detail?: string) => void;

@@ -12,7 +12,7 @@ export function openAICompatible(cfg: ProviderConfig): LLMProvider {
           "Content-Type": "application/json",
           ...(cfg.apiKey ? { Authorization: `Bearer ${cfg.apiKey}` } : {}),
         },
-        body: JSON.stringify({ model: cfg.model, messages, stream: true }),
+        body: JSON.stringify({ model: cfg.model, messages, stream: true, max_tokens: 400, frequency_penalty: 0.5, presence_penalty: 0.3 }),
       });
       if (!res.ok || !res.body) throw new Error(`${res.status} ${await res.text().catch(() => "")}`);
       return readSSE(res.body, (data) => {

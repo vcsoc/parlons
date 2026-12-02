@@ -16,7 +16,7 @@ export function anthropic(cfg: ProviderConfig): LLMProvider {
           "anthropic-dangerous-direct-browser-access": "true",
         },
         body: JSON.stringify({
-          model: cfg.model, max_tokens: 1024, stream: true, system,
+          model: cfg.model, max_tokens: 400, stream: true, system,
           messages: messages.filter((m) => m.role !== "system"),
         }),
       });

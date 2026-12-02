@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { clearModels, requestPersistence, storageInfo } from "./storage";
 import { BUILTIN_MODELS } from "./providers/builtin";
 import { PRESETS, makeProvider } from "./providers";
 import type { Settings } from "./settings";
@@ -8,6 +9,9 @@ type P = (p: Partial<Settings>) => void;
 
 export function SettingsPanel({ s, patch, voices, onClose }: { s: Settings; patch: P; voices: SpeechSynthesisVoice[]; onClose: () => void }) {
   const [test, setTest] = useState("");
+  const [store, setStore] = useState<{ usedMB: number; quotaMB: number; persisted: boolean } | null>(null);
+  const refresh = () => storageInfo().then(setStore);
+  useEffect(() => { requestPersistence().then(refresh); }, []);
   const pc = s.provider;
   const setProv = (p: Partial<typeof pc>) => patch({ provider: { ...pc, ...p } });
 
@@ -17,7 +21,7 @@ export function SettingsPanel({ s, patch, voices, onClose }: { s: Settings; patc
   }
   async function testConn() {
     setTest("Testing…");
-    try { const r = await makeProvider(pc, setTest).chat([{ role: "user", content: "Dis bonjour en cinq mots." }], () => {}); setTest(`✅ ${r.slice(0, 80)}`); }
+    try { const r = await makeProvider(pc, (l, pct) => setTest(pct === undefined ? l : `${l} ${Math.round(pct)}%`)).chat([{ role: "user", content: "Dis bonjour en cinq mots." }], () => {}); setTest(`✅ ${r.slice(0, 80)}`); }
     catch (e: any) { setTest(`❌ ${e.message}`); }
   }
 
@@ -52,6 +56,9 @@ export function SettingsPanel({ s, patch, voices, onClose }: { s: Settings; patc
         {s.tts === "native" && <label>Voice <select value={s.voiceURI} onChange={(e) => patch({ voiceURI: e.target.value })}><option value="">Auto (fr-CA preferred)</option>{voices.map((v) => <option key={v.voiceURI} value={v.voiceURI}>{v.name} ({v.lang})</option>)}</select></label>}
         <label>Speed {s.rate.toFixed(2)} <input type="range" min="0.5" max="1.3" step="0.05" value={s.rate} onChange={(e) => patch({ rate: +e.target.value })} /></label>
         <label>Language <select value={s.lang} onChange={(e) => patch({ lang: e.target.value })}><option>fr-CA</option><option>fr-FR</option></select></label>
+        <h4>Downloaded models</h4>
+        <p className="note">{store ? `Using ${store.usedMB.toFixed(0)} MB of ${(store.quotaMB / 1024).toFixed(1)} GB · ${store.persisted ? "✅ protected from automatic cleanup" : "⚠️ browser may clear it when space is low"}` : "…"}</p>
+        <button onClick={async () => { if (confirm("Delete all downloaded models? They'll download again next time.")) { await clearModels(); refresh(); } }}>Clear downloaded models</button>
         <p className="note">Models download on first use and are cached for offline use. API keys stay on this device.</p>
       </div>
     </div>

@@ -1,3 +1,4 @@
+import { Capacitor } from "@capacitor/core";
 import { useEffect, useState } from "react";
 import type { ProviderConfig } from "./providers/types";
 import { PRESETS } from "./providers";
@@ -13,7 +14,7 @@ export interface Settings {
 export const DEFAULTS: Settings = {
   preset: "builtin",
   provider: { kind: "builtin", baseUrl: "", apiKey: "", model: PRESETS.builtin.model! },
-  stt: "builtin", tts: "native", voiceURI: "", rate: 0.95, lang: "fr-CA",
+  stt: Capacitor.isNativePlatform() ? "native" : "builtin", tts: "native", voiceURI: "", rate: 0.95, lang: "fr-CA",
   exam: "TEF", level: "B1", scenario: "free", nativeHelp: true, correct: true, autoListen: false,
 };
 
