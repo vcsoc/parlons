@@ -12,7 +12,7 @@ export default defineConfig({
         theme_color: "#1d4ed8", background_color: "#0f172a", display: "standalone",
         icons: [{ src: "icon.svg", sizes: "any", type: "image/svg+xml" }],
       },
-      workbox: { maximumFileSizeToCacheInBytes: 8 * 1024 * 1024 },
+      workbox: { globIgnores: ["**/*.wasm", "**/lib-*.js", "**/worker-*.js"], runtimeCaching: [{ urlPattern: /\/assets\/(lib|worker)-.*\.js$|\.wasm$/, handler: "CacheFirst", options: { cacheName: "engine" } }] },
     }),
   ],
   worker: { format: "es" },

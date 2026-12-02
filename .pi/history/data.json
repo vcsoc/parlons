@@ -29,6 +29,12 @@
       "role": "assistant",
       "text": "Typecheck passes. Next I'll build it and write a README.",
       "timestamp": 1796229691756
+    },
+    {
+      "id": "history-assistant-1796229703419-f8445p",
+      "role": "assistant",
+      "text": "The bundled ONNX runtime is too large to precache. I'll leave it out of the service worker precache and let it load at runtime instead.",
+      "timestamp": 1796229703419
     }
   ],
   "cursor": null,
