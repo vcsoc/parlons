@@ -6,15 +6,21 @@ import { requestPersistence } from "./storage";
 void requestPersistence();
 const root = document.getElementById("root")!;
 createRoot(root, {
-  onUncaughtError(error) {
-    console.error(error);
+  onUncaughtError(error, info) {
+    console.error("Parlons render error", error, info.componentStack);
+    const reactCode = error instanceof Error ? /Minified React error #(\d+)/.exec(error.message)?.[1] : undefined;
+    const kind = error instanceof Error && /^[A-Za-z]{1,40}$/.test(error.name) ? error.name : "UnknownError";
+    const code = reactCode ? `React-${reactCode}` : kind;
     const notice = document.createElement("div");
     notice.className = "recovery";
     notice.textContent = "Parlons hit an unexpected error. Reload the app to try again. Your settings and downloaded models are kept.";
     const reload = document.createElement("button");
     reload.textContent = "Reload Parlons";
     reload.onclick = () => location.reload();
-    notice.append(reload);
+    const diagnostic = document.createElement("p");
+    diagnostic.className = "note";
+    diagnostic.textContent = `Diagnostic: ${code}`;
+    notice.append(reload, diagnostic);
     root.replaceChildren(notice);
   },
 }).render(<App />);

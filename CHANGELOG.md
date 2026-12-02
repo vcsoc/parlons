@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.5 (Android 1.0.5)
+
+- Show English-to-French translations before playback and continue the tutor turn if the device voice fails.
+- Allow Stop to cancel translation and playback, and time out an unresponsive device voice.
+- Include a diagnostic code on the recovery screen without exposing conversation text.
+
 ## 0.1.4 (Android 1.0.4)
 
 - Keep the engine panel and its Close button clear of phone system bars.

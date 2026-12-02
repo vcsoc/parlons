@@ -152,13 +152,16 @@ export function stopSpeaking() {
   else globalThis.speechSynthesis?.cancel();
 }
 
-async function speakOnDevice(text: string, opts: { lang: string; rate: number; voiceURI?: string }, onProgress?: (frac: number) => void) {
+async function speakOnDevice(text: string, opts: { lang: string; rate: number; voiceURI?: string }, onProgress?: (frac: number) => void, signal?: AbortSignal) {
   cancelNativeSpeech?.();
   let cancel!: () => void;
   const stopped = new Promise<void>((resolve) => { cancel = resolve; });
   cancelNativeSpeech = cancel;
   let timer: number | undefined;
+  let timeout: number | undefined;
   let started = false;
+  const stop = () => { if (cancelNativeSpeech === cancel) stopSpeaking(); };
+  signal?.addEventListener("abort", stop, { once: true });
   try {
     const playback = async () => {
       const { voices } = await TextToSpeech.getSupportedVoices();
@@ -178,8 +181,16 @@ async function speakOnDevice(text: string, opts: { lang: string; rate: number; v
       metrics.begin("tts");
       await TextToSpeech.speak({ text, rate: opts.rate, lang: voice === undefined ? opts.lang : voices[voice].lang, voice });
     };
-    await Promise.race([stopped, playback()]);
+    const deadline = new Promise<never>((_, reject) => {
+      timeout = window.setTimeout(() => reject(new Error("The device voice stopped responding.")), Math.max(15000, text.length * 160 / opts.rate));
+    });
+    await Promise.race([stopped, playback(), deadline]);
+  } catch (error) {
+    stop();
+    throw error;
   } finally {
+    signal?.removeEventListener("abort", stop);
+    clearTimeout(timeout);
     clearInterval(timer);
     if (started) metrics.end("tts");
     if (cancelNativeSpeech === cancel) cancelNativeSpeech = undefined;
@@ -190,13 +201,15 @@ async function speakOnDevice(text: string, opts: { lang: string; rate: number; v
  *  boundaries; otherwise an estimate from elapsed time. */
 export async function speak(
   text: string, mode: TtsMode, opts: { lang: string; rate: number; voiceURI?: string },
-  prog?: Prog, onProgress?: (frac: number, charIndex?: number) => void,
+  prog?: Prog, onProgress?: (frac: number, charIndex?: number) => void, signal?: AbortSignal,
 ) {
+  signal?.throwIfAborted();
   if (!text.trim()) return;
   if (mode === "builtin") {
     metrics.begin("tts"); const t0 = performance.now(); let r: any;
-    try { r = await call({ type: "tts", text }, prog, "Preparing French voice model"); }
+    try { r = await call({ type: "tts", text }, prog, "Preparing French voice model", signal); }
     finally { const dt = (performance.now() - t0) / 1000; metrics.end("tts", r ? { rate: r.audio.length / r.rate / dt, unit: "× realtime", latencyMs: dt * 1000 } : undefined); }
+    signal?.throwIfAborted();
     audioCtx ??= new AudioContext();
     const buf = audioCtx.createBuffer(1, r.audio.length, r.rate);
     buf.copyToChannel(r.audio, 0);
@@ -209,7 +222,7 @@ export async function speak(
       src.start(); tick();
     });
   } else if (Capacitor.isNativePlatform()) {
-    await speakOnDevice(text, opts, onProgress);
+    await speakOnDevice(text, opts, onProgress, signal);
   } else {
     const synth = globalThis.speechSynthesis;
     if (!synth) throw new Error("Device voices are unavailable here. Select Built-in MMS French in Settings.");

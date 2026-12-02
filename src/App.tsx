@@ -31,16 +31,20 @@ export function App() {
   const history = useRef<ChatMessage[]>([]);
   const translating = useRef(false);
   const [playing, setPlaying] = useState<Playing | null>(null);
-  const say = (text: string, id?: number, sentence = 0) =>
+  const say = (text: string, id?: number, sentence = 0, signal?: AbortSignal) =>
     speak(text, s.tts, { lang: s.lang, rate: s.rate, voiceURI: s.voiceURI }, setStatus,
-      id === undefined ? undefined : (frac, charIndex) => setPlaying({ id, sentence, frac, charIndex }))
+      id === undefined ? undefined : (frac, charIndex) => setPlaying({ id, sentence, frac, charIndex }), signal)
       .finally(() => setPlaying((p) => (p && p.id === id && p.sentence === sentence ? null : p)));
   const voiceError = (e: unknown) => setStatus(`Voice error: ${e instanceof Error ? e.message : String(e)}`);
   async function replay(turn: Turn) {
     try { for (const [i, sx] of splitSentences(turn.text).entries()) await say(sx, turn.id, i); }
     catch (e) { voiceError(e); }
   }
-  useEffect(() => bottom.current?.scrollIntoView({ behavior: "smooth" }), [turns]);
+  useEffect(() => {
+    // Scrolling is optional; a WebView layout error must not take down the conversation.
+    try { bottom.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }
+    catch (error) { console.warn("Could not scroll the conversation", error); }
+  }, [turns]);
 
   const scenario = SCENARIOS.find((x) => x.id === s.scenario) ?? SCENARIOS[0];
   const system = useMemo(
@@ -65,26 +69,28 @@ export function App() {
     } catch { upd({ suggesting: false, suggestFailed: true }); }
   }
 
-  async function respond(userText: string, original?: string, hidden = false) {
+  async function respond(userText: string, original?: string, hidden = false, translatedTurn?: number, initialVoiceError?: string) {
     const aId = nextId++;
-    setTurns((t) => [...t, { id: nextId++, role: "user", text: userText, original, hidden }, { id: aId, role: "assistant", text: "" }]);
+    const learner: Turn = { id: nextId++, role: "user", text: userText, original, hidden };
+    setTurns((t) => [...(translatedTurn === undefined ? [...t, learner] : t), { id: aId, role: "assistant", text: "" }]);
     history.current.push({ role: "user", content: userText });
     setBusy("thinking"); setStatus("Waiting for the tutor…");
     abort.current = new AbortController();
     const provider = makeProvider(s.provider, setStatus);
     let buf = "", full = "", inCorrection = false, tokens = 0, loopStopped = false;
     const spokenKeys = new Set<string>();
-    const signal = abort.current.signal;
+    const request = abort.current;
+    const signal = request.signal;
     let chain = Promise.resolve(), sIdx = 0, voiceFailed = false;
     let playbackError: unknown;
     const enqueue = (sentence: string) => {
       const k = norm(sentence);
-      if (spokenKeys.has(k) || sIdx >= 5) { loopStopped = true; abort.current?.abort(); return; } // runaway/repeating output: cut it off
+      if (spokenKeys.has(k) || sIdx >= 5) { loopStopped = true; request.abort(); return; } // runaway/repeating output: cut it off
       spokenKeys.add(k);
       const i = sIdx++;
       chain = chain.then(async () => {
         if (voiceFailed || (signal.aborted && !loopStopped)) return;
-        try { await say(sentence, aId, i); }
+        try { await say(sentence, aId, i, loopStopped ? undefined : signal); }
         catch (e) { voiceFailed = true; playbackError = e; }
       });
     };
@@ -103,7 +109,7 @@ export function App() {
         while ((m = SENTENCE.exec(buf)) && (inCorrection || buf.length > m[0].length)) {
           setBusy("speaking"); enqueue(m[1]); buf = buf.slice(m[0].length);
         }
-      }, abort.current.signal);
+      }, signal);
       if (buf.trim() && !loopStopped) { setBusy("speaking"); enqueue(buf); }
       history.current.push({ role: "assistant", content: full });
       // English gloss, one line per spoken sentence (shown under the French, highlighted in sync).
@@ -126,6 +132,7 @@ export function App() {
       await chain;
       if (!signal.aborted || loopStopped) {
         if (voiceFailed) voiceError(playbackError);
+        else if (initialVoiceError) setStatus(initialVoiceError);
         else setStatus("Your turn");
       }
     } catch (e: any) {
@@ -178,10 +185,20 @@ export function App() {
       if (translating.current) {
         setStatus("Translating…");
         const fr = (await makeProvider(s.provider, setStatus).chat(
-          [{ role: "system", content: translatePrompt(s.level) }, { role: "user", content: said }], () => {})).trim();
+          [{ role: "system", content: translatePrompt(s.level) }, { role: "user", content: said }], () => {}, task.signal)).trim();
+        if (task.signal.aborted) return;
+        if (!fr) throw new Error("The tutor returned an empty translation. Try again.");
+        const id = nextId++;
+        setTurns((turns) => [...turns, { id, role: "user", text: fr, original: said }]);
         setBusy("speaking"); setStatus("Say it after me…");
-        await say(fr);
-        await respond(fr, said);
+        let warning: string | undefined;
+        try { await say(fr, id, 0, task.signal); }
+        catch (error) {
+          if (task.signal.aborted) return;
+          console.warn("Translation voice unavailable", error);
+          warning = "Voice error: Could not play the translation. You can still read it above.";
+        }
+        if (!task.signal.aborted) await respond(fr, said, false, id, warning);
       } else await respond(said);
     } catch (e: any) { if (!task.signal.aborted) { setBusy("idle"); setStatus(`Error: ${e.message}`); } }
   }
@@ -232,7 +249,7 @@ export function App() {
                 return (
                   <div key={i} className={`sent ${on ? "active" : ""}`}>
                     <div className="line">
-                      {t.role === "assistant" && <button className="spk" title="Play this sentence" onClick={() => { void say(sx, t.id, i).catch(voiceError); }}>🔊</button>}
+                      {(t.role === "assistant" || t.original) && <button className="spk" title="Play this sentence" onClick={() => { void say(sx, t.id, i).catch(voiceError); }}>🔊</button>}
                       <div>
                         <div><Highlight text={sx} pos={pos} /></div>
                         {en && <div className="en"><Highlight text={en} pos={on ? Math.floor((pos! / sx.length) * en.length) : undefined} /></div>}
