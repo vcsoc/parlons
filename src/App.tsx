@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { makeProvider } from "./providers";
 import type { ChatMessage } from "./providers/types";
-import { Recorder, frenchVoices, nativeListen, speak, stopSpeaking, transcribe } from "./speech/engine";
+import { Recorder, nativeListen, speak, stopSpeaking, transcribe } from "./speech/engine";
 import { SCENARIOS, SENTENCE, glossPrompt, norm, parseGloss, parseSuggestions, suggestPrompt, splitReply, splitSentences, systemPrompt, translatePrompt } from "./tutor/prompts";
 import { Highlight } from "./Highlight";
 import { EnginePanel } from "./EnginePanel";
@@ -35,9 +35,11 @@ export function App() {
     speak(text, s.tts, { lang: s.lang, rate: s.rate, voiceURI: s.voiceURI }, setStatus,
       id === undefined ? undefined : (frac, charIndex) => setPlaying({ id, sentence, frac, charIndex }))
       .finally(() => setPlaying((p) => (p && p.id === id && p.sentence === sentence ? null : p)));
-  async function replay(turn: Turn) { for (const [i, sx] of splitSentences(turn.text).entries()) await say(sx, turn.id, i); }
-
-  useEffect(() => { speechSynthesis.getVoices(); }, []);
+  const voiceError = (e: unknown) => setStatus(`Voice error: ${e instanceof Error ? e.message : String(e)}`);
+  async function replay(turn: Turn) {
+    try { for (const [i, sx] of splitSentences(turn.text).entries()) await say(sx, turn.id, i); }
+    catch (e) { voiceError(e); }
+  }
   useEffect(() => bottom.current?.scrollIntoView({ behavior: "smooth" }), [turns]);
 
   const scenario = SCENARIOS.find((x) => x.id === s.scenario) ?? SCENARIOS[0];
@@ -72,13 +74,19 @@ export function App() {
     const provider = makeProvider(s.provider, setStatus);
     let buf = "", full = "", inCorrection = false, tokens = 0, loopStopped = false;
     const spokenKeys = new Set<string>();
-    let chain = Promise.resolve(), sIdx = 0;
+    const signal = abort.current.signal;
+    let chain = Promise.resolve(), sIdx = 0, voiceFailed = false;
+    let playbackError: unknown;
     const enqueue = (sentence: string) => {
       const k = norm(sentence);
       if (spokenKeys.has(k) || sIdx >= 5) { loopStopped = true; abort.current?.abort(); return; } // runaway/repeating output: cut it off
       spokenKeys.add(k);
       const i = sIdx++;
-      chain = chain.then(() => say(sentence, aId, i));
+      chain = chain.then(async () => {
+        if (voiceFailed || (signal.aborted && !loopStopped)) return;
+        try { await say(sentence, aId, i); }
+        catch (e) { voiceFailed = true; playbackError = e; }
+      });
     };
     try {
       await provider.chat([{ role: "system", content: system }, ...history.current], (tok) => {
@@ -116,7 +124,10 @@ export function App() {
         } catch { setTurns((t) => t.map((x) => (x.id === aId ? { ...x, suggesting: false } : x))); }
       })();
       await chain;
-      setStatus("Your turn");
+      if (!signal.aborted || loopStopped) {
+        if (voiceFailed) voiceError(playbackError);
+        else setStatus("Your turn");
+      }
     } catch (e: any) {
       if (loopStopped) setStatus("Your turn"); else setStatus(`Error: ${e.message}`);
     } finally {
@@ -196,7 +207,7 @@ export function App() {
                 return (
                   <div key={i} className={`sent ${on ? "active" : ""}`}>
                     <div className="line">
-                      {t.role === "assistant" && <button className="spk" title="Play this sentence" onClick={() => say(sx, t.id, i)}>🔊</button>}
+                      {t.role === "assistant" && <button className="spk" title="Play this sentence" onClick={() => { void say(sx, t.id, i).catch(voiceError); }}>🔊</button>}
                       <div>
                         <div><Highlight text={sx} pos={pos} /></div>
                         {en && <div className="en"><Highlight text={en} pos={on ? Math.floor((pos! / sx.length) * en.length) : undefined} /></div>}
@@ -216,7 +227,7 @@ export function App() {
                     const pos = on ? (on.charIndex ?? Math.floor(on.frac * sx.length)) : undefined;
                     return (
                       <div key={j} className="line sug">
-                        <button className="spk" title="Hear this answer" onClick={() => say(sx, t.id, 100 + j)}>🔊</button>
+                        <button className="spk" title="Hear this answer" onClick={() => { void say(sx, t.id, 100 + j).catch(voiceError); }}>🔊</button>
                         <div>
                           <div><Highlight text={sx} pos={pos} /></div>
                           {en && <div className="en"><Highlight text={en} pos={on ? Math.floor((pos! / sx.length) * en.length) : undefined} /></div>}
@@ -246,7 +257,7 @@ export function App() {
         <button className={`mic ${busy}`} onClick={micAction}>{micLabel}</button>
       </footer>
 
-      {showSettings && <SettingsPanel s={s} patch={patch} voices={frenchVoices()} onClose={() => setShowSettings(false)} />}
+      {showSettings && <SettingsPanel s={s} patch={patch} onClose={() => setShowSettings(false)} />}
     </div>
     <EnginePanel s={s} open={panel} onToggle={togglePanel} />
     </div>

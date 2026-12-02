@@ -1,7 +1,7 @@
 {
   "name": "parlons",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@capacitor-community/speech-recognition": "^8.0.0",
+    "@capacitor-community/text-to-speech": "^8.0.2",
     "@capacitor/android": "^8.6.3",
     "@capacitor/ios": "^8.6.3",
     "@capacitor/splash-screen": "^8.0.2",

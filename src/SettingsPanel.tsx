@@ -3,11 +3,21 @@ import { clearModels, requestPersistence, storageInfo } from "./storage";
 import { BUILTIN_MODELS } from "./providers/builtin";
 import { PRESETS, makeProvider } from "./providers";
 import type { Settings } from "./settings";
+import { frenchVoices, type VoiceOption } from "./speech/engine";
 import { LEVELS, NCLC, SCENARIOS } from "./tutor/prompts";
 
 type P = (p: Partial<Settings>) => void;
 
-export function SettingsPanel({ s, patch, voices, onClose }: { s: Settings; patch: P; voices: SpeechSynthesisVoice[]; onClose: () => void }) {
+export function SettingsPanel({ s, patch, onClose }: { s: Settings; patch: P; onClose: () => void }) {
+  const [voices, setVoices] = useState<VoiceOption[]>([]);
+  useEffect(() => {
+    let active = true;
+    const load = () => { void frenchVoices().then((v) => { if (active) setVoices(v); }).catch(() => {}); };
+    load();
+    const synth = globalThis.speechSynthesis;
+    synth?.addEventListener("voiceschanged", load);
+    return () => { active = false; synth?.removeEventListener("voiceschanged", load); };
+  }, []);
   const [test, setTest] = useState("");
   const [store, setStore] = useState<{ usedMB: number; quotaMB: number; persisted: boolean } | null>(null);
   const refresh = () => storageInfo().then(setStore);
