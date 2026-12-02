@@ -1,0 +1,59 @@
+import { useState } from "react";
+import { BUILTIN_MODELS } from "./providers/builtin";
+import { PRESETS, makeProvider } from "./providers";
+import type { Settings } from "./settings";
+import { LEVELS, NCLC, SCENARIOS } from "./tutor/prompts";
+
+type P = (p: Partial<Settings>) => void;
+
+export function SettingsPanel({ s, patch, voices, onClose }: { s: Settings; patch: P; voices: SpeechSynthesisVoice[]; onClose: () => void }) {
+  const [test, setTest] = useState("");
+  const pc = s.provider;
+  const setProv = (p: Partial<typeof pc>) => patch({ provider: { ...pc, ...p } });
+
+  function choosePreset(id: string) {
+    const p = PRESETS[id];
+    patch({ preset: id, provider: { kind: p.kind!, baseUrl: p.baseUrl ?? "", apiKey: id === s.preset ? pc.apiKey : "", model: p.model ?? "" } });
+  }
+  async function testConn() {
+    setTest("Testing…");
+    try { const r = await makeProvider(pc, setTest).chat([{ role: "user", content: "Dis bonjour en cinq mots." }], () => {}); setTest(`✅ ${r.slice(0, 80)}`); }
+    catch (e: any) { setTest(`❌ ${e.message}`); }
+  }
+
+  return (
+    <div className="overlay" onClick={onClose}>
+      <div className="panel" onClick={(e) => e.stopPropagation()}>
+        <h3>Settings <button className="mini" onClick={onClose}>Close</button></h3>
+
+        <h4>Exam goal</h4>
+        <label>Test <select value={s.exam} onChange={(e) => patch({ exam: e.target.value as any })}><option>TEF</option><option>TCF</option><option>General</option></select></label>
+        <label>Level <select value={s.level} onChange={(e) => patch({ level: e.target.value as any })}>{LEVELS.map((l) => <option key={l} value={l}>{l} ({NCLC[l]})</option>)}</select></label>
+        <label>Practice <select value={s.scenario} onChange={(e) => patch({ scenario: e.target.value })}>{SCENARIOS.map((x) => <option key={x.id} value={x.id}>{x.title}</option>)}</select></label>
+        <label className="row"><input type="checkbox" checked={s.correct} onChange={(e) => patch({ correct: e.target.checked })} /> Give corrections</label>
+        <label className="row"><input type="checkbox" checked={s.nativeHelp} onChange={(e) => patch({ nativeHelp: e.target.checked })} /> Allow English help</label>
+        <label className="row"><input type="checkbox" checked={s.autoListen} onChange={(e) => patch({ autoListen: e.target.checked })} /> Auto-listen after tutor speaks</label>
+
+        <h4>Brain (LLM)</h4>
+        <label>Provider <select value={s.preset} onChange={(e) => choosePreset(e.target.value)}>{Object.entries(PRESETS).map(([id, p]) => <option key={id} value={id}>{p.label}</option>)}</select></label>
+        {pc.kind === "builtin" ? (
+          <label>Model <select value={pc.model} onChange={(e) => setProv({ model: e.target.value })}>{BUILTIN_MODELS.map((m) => <option key={m.id} value={m.id}>{m.id} — {m.note}</option>)}</select></label>
+        ) : (<>
+          <label>Base URL <input value={pc.baseUrl} onChange={(e) => setProv({ baseUrl: e.target.value })} /></label>
+          <label>API key <input type="password" value={pc.apiKey} onChange={(e) => setProv({ apiKey: e.target.value })} placeholder="not needed for local" /></label>
+          <label>Model <input value={pc.model} onChange={(e) => setProv({ model: e.target.value })} /></label>
+        </>)}
+        <button onClick={testConn}>Test connection</button> <span className="note">{test}</span>
+
+        <h4>Hearing (speech → text)</h4>
+        <label>Engine <select value={s.stt} onChange={(e) => patch({ stt: e.target.value as any })}><option value="builtin">Built-in Whisper (offline)</option><option value="native">Device / browser recognition</option></select></label>
+        <h4>Voice (text → speech)</h4>
+        <label>Engine <select value={s.tts} onChange={(e) => patch({ tts: e.target.value as any })}><option value="native">Device voices (best quality)</option><option value="builtin">Built-in MMS French (offline)</option></select></label>
+        {s.tts === "native" && <label>Voice <select value={s.voiceURI} onChange={(e) => patch({ voiceURI: e.target.value })}><option value="">Auto (fr-CA preferred)</option>{voices.map((v) => <option key={v.voiceURI} value={v.voiceURI}>{v.name} ({v.lang})</option>)}</select></label>}
+        <label>Speed {s.rate.toFixed(2)} <input type="range" min="0.5" max="1.3" step="0.05" value={s.rate} onChange={(e) => patch({ rate: +e.target.value })} /></label>
+        <label>Language <select value={s.lang} onChange={(e) => patch({ lang: e.target.value })}><option>fr-CA</option><option>fr-FR</option></select></label>
+        <p className="note">Models download on first use and are cached for offline use. API keys stay on this device.</p>
+      </div>
+    </div>
+  );
+}
